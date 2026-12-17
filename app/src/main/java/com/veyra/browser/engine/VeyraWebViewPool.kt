@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.os.Build
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
@@ -424,13 +425,17 @@ class VeyraWebViewPool(
                 callback: SafeBrowsingResponse?
             ) {
                 val url = request?.url?.toString() ?: ""
-                if (currentSettings.safeBrowsingEnabled) {
-                    callback?.backToSafety(true)
-                    callbacks.onTabUpdated(tabId) {
-                        it.copy(safeBrowsingThreatUrl = url, isLoading = false)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    if (currentSettings.safeBrowsingEnabled) {
+                        callback?.backToSafety(true)
+                        callbacks.onTabUpdated(tabId) {
+                            it.copy(safeBrowsingThreatUrl = url, isLoading = false)
+                        }
+                    } else {
+                        callback?.proceed(true)
                     }
                 } else {
-                    callback?.proceed(true)
+                    super.onSafeBrowsingHit(view, request, threatType, callback)
                 }
             }
         }

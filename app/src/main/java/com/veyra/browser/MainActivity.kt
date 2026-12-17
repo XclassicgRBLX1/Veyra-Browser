@@ -102,83 +102,81 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            val ctrl = event.isCtrlPressed
-            val shift = event.isShiftPressed
-            val alt = event.isAltPressed
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val ctrl = event.isCtrlPressed
+        val shift = event.isShiftPressed
+        val alt = event.isAltPressed
 
-            when {
-                ctrl && shift && event.keyCode == KeyEvent.KEYCODE_N -> {
-                    vm.createNewTab(isPrivate = true)
-                    return true
-                }
-                ctrl && shift && event.keyCode == KeyEvent.KEYCODE_T -> {
-                    vm.closedTabs.value.firstOrNull()?.let { vm.restoreClosedTab(it) }
-                    return true
-                }
-                ctrl && shift && event.keyCode == KeyEvent.KEYCODE_I -> {
-                    vm.setActivePanel(ActivePanel.DEV_TOOLS)
-                    return true
-                }
-                ctrl && event.keyCode == KeyEvent.KEYCODE_T -> {
-                    vm.createNewTab(isPrivate = false)
-                    return true
-                }
-                ctrl && event.keyCode == KeyEvent.KEYCODE_W -> {
-                    vm.closeTab(vm.activeTabId.value)
-                    return true
-                }
-                ctrl && event.keyCode == KeyEvent.KEYCODE_L -> {
-                    focusAddressTrigger++
-                    return true
-                }
-                (ctrl && event.keyCode == KeyEvent.KEYCODE_R) || event.keyCode == KeyEvent.KEYCODE_F5 -> {
-                    vm.reloadOrStop()
-                    return true
-                }
-                ctrl && event.keyCode == KeyEvent.KEYCODE_D -> {
-                    vm.toggleBookmarkActive()
-                    return true
-                }
-                ctrl && event.keyCode == KeyEvent.KEYCODE_H -> {
-                    vm.setActivePanel(ActivePanel.HISTORY)
-                    return true
-                }
-                ctrl && event.keyCode == KeyEvent.KEYCODE_J -> {
-                    vm.setActivePanel(ActivePanel.DOWNLOADS)
-                    return true
-                }
-                ctrl && event.keyCode == KeyEvent.KEYCODE_F -> {
-                    vm.setFindActive(true)
-                    return true
-                }
-                ctrl && (event.keyCode == KeyEvent.KEYCODE_EQUALS || event.keyCode == KeyEvent.KEYCODE_PLUS) -> {
-                    vm.adjustZoom(10)
-                    return true
-                }
-                ctrl && event.keyCode == KeyEvent.KEYCODE_MINUS -> {
-                    vm.adjustZoom(-10)
-                    return true
-                }
-                ctrl && event.keyCode == KeyEvent.KEYCODE_0 -> {
-                    vm.adjustZoom(0, reset = true)
-                    return true
-                }
-                event.keyCode == KeyEvent.KEYCODE_F11 -> {
-                    vm.toggleFullscreen()
-                    return true
-                }
-                alt && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    vm.goBack()
-                    return true
-                }
-                alt && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    vm.goForward()
-                    return true
-                }
+        when {
+            ctrl && shift && keyCode == KeyEvent.KEYCODE_N -> {
+                vm.createNewTab(isPrivate = true)
+                return true
+            }
+            ctrl && shift && keyCode == KeyEvent.KEYCODE_T -> {
+                vm.closedTabs.value.firstOrNull()?.let { vm.restoreClosedTab(it) }
+                return true
+            }
+            ctrl && shift && keyCode == KeyEvent.KEYCODE_I -> {
+                vm.setActivePanel(ActivePanel.DEV_TOOLS)
+                return true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_T -> {
+                vm.createNewTab(isPrivate = false)
+                return true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_W -> {
+                vm.closeTab(vm.activeTabId.value)
+                return true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_L -> {
+                focusAddressTrigger++
+                return true
+            }
+            (ctrl && keyCode == KeyEvent.KEYCODE_R) || keyCode == KeyEvent.KEYCODE_F5 -> {
+                vm.reloadOrStop()
+                return true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_D -> {
+                vm.toggleBookmarkActive()
+                return true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_H -> {
+                vm.setActivePanel(ActivePanel.HISTORY)
+                return true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_J -> {
+                vm.setActivePanel(ActivePanel.DOWNLOADS)
+                return true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_F -> {
+                vm.setFindActive(true)
+                return true
+            }
+            ctrl && (keyCode == KeyEvent.KEYCODE_EQUALS || keyCode == KeyEvent.KEYCODE_PLUS) -> {
+                vm.adjustZoom(10)
+                return true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_MINUS -> {
+                vm.adjustZoom(-10)
+                return true
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_0 -> {
+                vm.adjustZoom(0, reset = true)
+                return true
+            }
+            keyCode == KeyEvent.KEYCODE_F11 -> {
+                vm.toggleFullscreen()
+                return true
+            }
+            alt && keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> {
+                vm.goBack()
+                return true
+            }
+            alt && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                vm.goForward()
+                return true
             }
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode, event)
     }
 }

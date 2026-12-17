@@ -8,3 +8,8 @@
 
 -keep class com.veyra.browser.data.model.** { *; }
 -keep class com.veyra.browser.engine.** { *; }
+
+# Tink / security-crypto compile-only annotation references
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**

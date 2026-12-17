@@ -1,5 +1,6 @@
 package com.veyra.browser.engine
 
+import com.veyra.browser.rust.VeyraNative
 import java.net.URI
 
 data class ThreatAssessment(
@@ -21,6 +22,10 @@ object SafeBrowsingGuard {
 
     fun assessUrl(url: String): ThreatAssessment {
         if (url.isBlank()) return ThreatAssessment(false)
+        if (VeyraNative.isNativeLoaded) {
+            val reason = VeyraNative.assessUrlThreat(url)
+            return ThreatAssessment(reason.isNotBlank(), reason)
+        }
         val lower = url.trim().lowercase()
         if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) {
             return ThreatAssessment(true, "Blocked potentially unsafe script navigation scheme.")
@@ -59,6 +64,9 @@ object SafeBrowsingGuard {
     }
 
     fun isDangerousFileName(fileName: String): Boolean {
+        if (VeyraNative.isNativeLoaded) {
+            return VeyraNative.isDangerousFileName(fileName)
+        }
         val ext = fileName.substringAfterLast('.', "").lowercase()
         return ext in DANGEROUS_DOWNLOAD_EXTENSIONS
     }

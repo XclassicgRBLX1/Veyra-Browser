@@ -2,7 +2,7 @@
 
 > **Beyond Browsing.**
 
-**VEYRA Browser** is a modern, high-performance **Android web browser (APK)** built in Kotlin and Jetpack Compose over a real **Chromium-powered Android System WebView** engine, featuring an original **Liquid Glass** visual identity.
+**VEYRA Browser** is a modern, high-performance **Android web browser (APK)** powered by a native **Rust (`veyra_core`) JNI engine**, a real **Chromium Android System WebView** renderer, and an adaptive **Liquid Glass** UI (`DESIGN.md` + `antislop` compliant).
 
 ---
 
@@ -32,32 +32,21 @@
 ## Architecture
 
 ```
+rust/veyra_core/                 # Native Rust JNI Core (arm64-v8a, armeabi-v7a, x86_64, x86)
+└── src/
+    ├── lib.rs                   # JNI exports + unit tests
+    ├── url_engine.rs            # URL normalization, HTTPS-First & search query resolver
+    ├── blocker.rs               # Network Ad & Tracker classifier
+    ├── security.rs              # Safe Browsing & dangerous extension scanner
+    └── palette.rs               # Adaptive Background Color Extractor (matches buttons to wallpaper)
+
 app/src/main/java/com/veyra/browser/
-├── MainActivity.kt                  # Edge-to-edge host, Intent & keyboard shortcut dispatch
-├── VeyraApplication.kt              # Dependency container
-├── data/
-│   ├── model/BrowserModels.kt       # Settings, Tabs, Credentials, DevTools, Reader models
-│   ├── local/
-│   │   ├── VeyraDatabase.kt         # Room DB (Bookmarks, History, Downloads, Permissions, Shortcuts)
-│   │   ├── SettingsRepository.kt    # DataStore persistence + session & closed tabs
-│   │   └── CredentialVault.kt       # Android Keystore AES-256 EncryptedSharedPreferences
-│   └── repository/BrowserRepository.kt
-├── engine/                          # Browser core separated from UI
-│   ├── VeyraWebViewPool.kt          # Per-tab WebView lifecycle, Client & ChromeClient
-│   ├── AdTrackerBlocker.kt          # Network & cosmetic ad/tracker blocking
-│   ├── SafeBrowsingGuard.kt         # Threat & dangerous-file heuristics
-│   ├── UrlAndSearchUtils.kt         # Omnibox resolver & search suggestions
-│   ├── ReaderModeExtractor.kt       # DOM readability script & parser
-│   ├── PageTranslator.kt            # In-page DOM translation bridge
-│   ├── AutofillBridge.kt            # JS form hooks & credential injection
-│   ├── DevToolsBridge.kt            # Console/Network/DOM/Storage bridge
-│   └── VeyraDownloadManager.kt      # System DownloadManager integration
-└── ui/
-    ├── BrowserViewModel.kt          # Reactive state & browser actions
-    ├── theme/                       # VeyraTheme & LiquidGlass composables
-    ├── startpage/                   # StartPageScreen & StartPageBackground
-    ├── browser/                     # BrowserScreen, TabSwitcherOverlay, ReaderModeOverlay
-    └── panels/                      # Settings, Background Studio, DevTools, Site Shield, Collections
+├── rust/VeyraNative.kt          # JNI bridge + background pixel sampler
+├── MainActivity.kt              # Edge-to-edge host, Activity WebView context & shortcuts
+├── VeyraApplication.kt          # Dependency container
+├── data/                        # Room DB, DataStore Settings, AES-256 Keystore CredentialVault
+├── engine/                      # WebViewPool (thread-safe), ReaderMode, PageTranslator, DevTools, Downloads
+└── ui/                          # Adaptive Liquid Glass Theme, Start Page, Tab Switcher, Settings
 ```
 
 ---

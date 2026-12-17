@@ -165,6 +165,7 @@ data class BrowserSettings(
     // Appearance
     val themeMode: ThemeMode = ThemeMode.DARK,
     val accentPreset: AccentPreset = AccentPreset.VIOLET,
+    val autoMatchBackgroundButtons: Boolean = true,
     val glassIntensity: Float = 0.82f,
     val glassBlurEnabled: Boolean = true,
     val addressBarPosition: AddressBarPosition = AddressBarPosition.BOTTOM,

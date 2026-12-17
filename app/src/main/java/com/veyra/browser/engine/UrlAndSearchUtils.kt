@@ -1,6 +1,7 @@
 package com.veyra.browser.engine
 
 import com.veyra.browser.data.model.SearchEngine
+import com.veyra.browser.rust.VeyraNative
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -19,6 +20,9 @@ object UrlAndSearchUtils {
         searchEngine: SearchEngine,
         httpsFirst: Boolean = true
     ): String {
+        if (VeyraNative.isNativeLoaded) {
+            return VeyraNative.resolveInputToUrl(input, searchEngine.searchUrlTemplate, httpsFirst)
+        }
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return ""
 
@@ -26,7 +30,6 @@ object UrlAndSearchUtils {
             return "about:blank"
         }
 
-        // Explicit scheme
         if (trimmed.startsWith("https://", ignoreCase = true) ||
             trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("file://", ignoreCase = true) ||
@@ -39,18 +42,21 @@ object UrlAndSearchUtils {
             }
         }
 
-        // Localhost or IP
         if (trimmed.startsWith("localhost", ignoreCase = true) || IP_REGEX.matches(trimmed)) {
             return "http://$trimmed"
         }
 
-        // Looks like a domain (no spaces, has TLD)
         if (!trimmed.contains(" ") && DOMAIN_REGEX.matches(trimmed)) {
             val scheme = if (httpsFirst) "https" else "http"
-            return "$scheme://$trimmed"
+            val slash = trimmed.indexOf('/')
+            val normalized = if (slash >= 0) {
+                trimmed.substring(0, slash).lowercase() + trimmed.substring(slash)
+            } else {
+                trimmed.lowercase()
+            }
+            return "$scheme://$normalized"
         }
 
-        // Otherwise treat as search query
         return searchEngine.buildSearchUrl(trimmed)
     }
 
@@ -65,6 +71,9 @@ object UrlAndSearchUtils {
 
     fun extractHost(url: String): String {
         if (url.isBlank()) return ""
+        if (VeyraNative.isNativeLoaded) {
+            return VeyraNative.extractHost(url)
+        }
         return runCatching {
             val normalized = if (url.contains("://")) url else "https://$url"
             (URI(normalized).host ?: "").lowercase()
@@ -73,6 +82,9 @@ object UrlAndSearchUtils {
 
     fun extractOrigin(url: String): String {
         if (url.isBlank()) return ""
+        if (VeyraNative.isNativeLoaded) {
+            return VeyraNative.extractOrigin(url)
+        }
         return runCatching {
             val parsed = URI(url)
             val scheme = parsed.scheme ?: "https"

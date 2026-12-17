@@ -56,6 +56,7 @@ import com.veyra.browser.data.model.BrowserTab
 import com.veyra.browser.data.model.ClosedTabRecord
 import com.veyra.browser.data.model.TabLayoutStyle
 import com.veyra.browser.engine.UrlAndSearchUtils
+import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
 
@@ -250,42 +251,29 @@ fun TabSwitcherOverlay(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                LiquidGlassBox(
-                    modifier = Modifier.weight(1f),
-                    cornerRadius = 22.dp,
-                    elevated = true,
-                    accentGlow = true,
-                    onClick = { onNewTab(false) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 14.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = palette.textPrimary)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("New Tab", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                    }
-                }
+                AdaptivePrimaryButton(
+                    label = "New Tab",
+                    icon = Icons.Rounded.Add,
+                    onClick = { onNewTab(false) },
+                    modifier = Modifier.weight(1f)
+                )
 
                 LiquidGlassBox(
                     modifier = Modifier.weight(1f),
-                    cornerRadius = 22.dp,
+                    cornerRadius = 24.dp,
                     elevated = true,
                     onClick = { onNewTab(true) }
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 14.dp),
+                            .padding(vertical = 11.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = palette.privateAccent)
+                        Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = palette.privateAccent, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Private Tab", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                        Text("Private Tab", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
                     }
                 }
             }

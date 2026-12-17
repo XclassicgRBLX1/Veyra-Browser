@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        vm.webViewPool.attachActivity(this)
 
         vm.onLaunchFilePicker = { intent ->
             filePickerLauncher.launch(intent)
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
             val activeTabId by vm.activeTabId.collectAsState()
             val isFullscreen by vm.isFullscreen.collectAsState()
             val customVideo by vm.customVideoView.collectAsState()
+            val adaptivePalette by vm.adaptivePalette.collectAsState()
             val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
 
             LaunchedEffect(isFullscreen, customVideo) {
@@ -64,7 +66,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            VeyraTheme(settings = settings, isPrivateMode = activeTab.isPrivate) {
+            VeyraTheme(
+                settings = settings,
+                isPrivateMode = activeTab.isPrivate,
+                adaptivePalette = adaptivePalette
+            ) {
                 BrowserScreen(
                     vm = vm,
                     focusAddressTrigger = focusAddressTrigger
@@ -82,6 +88,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         vm.onAppBackgroundedOrExiting()
+    }
+
+    override fun onDestroy() {
+        vm.webViewPool.detachActivity(applicationContext)
+        super.onDestroy()
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

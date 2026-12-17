@@ -19,19 +19,29 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -40,6 +50,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.veyra.browser.data.model.AnimatedBgPreset
@@ -48,73 +60,62 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 fun Modifier.liquidGlass(
-    cornerRadius: Dp = 24.dp,
+    cornerRadius: Dp = 18.dp,
     elevated: Boolean = false,
     accentGlow: Boolean = false
 ): Modifier = composed {
     val palette = LocalVeyraPalette.current
     val shape: Shape = RoundedCornerShape(cornerRadius)
     val baseFill = if (elevated) palette.glassElevated else palette.glassSurface
-    val topSheen = if (palette.isDark) {
-        Color.White.copy(alpha = 0.14f * palette.glassIntensity)
-    } else {
-        Color.White.copy(alpha = 0.45f)
-    }
-    val bottomTint = if (accentGlow) {
-        palette.accentPrimary.copy(alpha = 0.16f)
-    } else {
-        palette.accentSecondary.copy(alpha = 0.05f)
-    }
 
     val borderBrush = Brush.linearGradient(
         colors = listOf(
-            palette.glassSpecularTop,
-            if (accentGlow) palette.accentPrimary.copy(alpha = 0.48f) else palette.accentSecondary.copy(alpha = 0.22f),
+            if (accentGlow) palette.accentPrimary.copy(alpha = 0.72f) else palette.glassSpecularTop,
             palette.glassSpecularBottom
         )
     )
 
     this
-        .shadow(
-            elevation = if (elevated) 16.dp else 8.dp,
-            shape = shape,
-            ambientColor = palette.accentPrimary.copy(alpha = 0.22f),
-            spotColor = palette.accentSecondary.copy(alpha = 0.25f)
-        )
         .clip(shape)
-        .background(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    baseFill.copy(alpha = (baseFill.alpha + 0.08f).coerceAtMost(0.98f)),
-                    baseFill,
-                    baseFill.copy(alpha = (baseFill.alpha - 0.04f).coerceAtLeast(0.32f))
-                )
-            )
-        )
-        .background(
-            brush = Brush.linearGradient(
-                colors = listOf(topSheen, Color.Transparent, bottomTint)
-            )
-        )
+        .background(baseFill)
         .border(width = 1.dp, brush = borderBrush, shape = shape)
 }
 
+fun Modifier.solidSurface(
+    cornerRadius: Dp = 18.dp,
+    highlighted: Boolean = false
+): Modifier = composed {
+    val palette = LocalVeyraPalette.current
+    val shape = RoundedCornerShape(cornerRadius)
+    this
+        .clip(shape)
+        .background(palette.surfaceSolid)
+        .border(
+            width = 1.dp,
+            color = if (highlighted) palette.accentPrimary.copy(alpha = 0.7f) else palette.hairline,
+            shape = shape
+        )
+}
+
 fun Modifier.backdropBlur(blurDp: Float): Modifier {
-    if (blurDp <= 0.5f || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return this
-    val radiusPx = blurDp * 2.2f
+    val clamped = blurDp.coerceIn(0f, 24f)
+    if (clamped < 1f || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return this
+    val radiusPx = clamped * 2.0f
     return this.graphicsLayer {
-        renderEffect = RenderEffect.createBlurEffect(
-            radiusPx,
-            radiusPx,
-            Shader.TileMode.CLAMP
-        ).asComposeRenderEffect()
+        renderEffect = runCatching {
+            RenderEffect.createBlurEffect(
+                radiusPx,
+                radiusPx,
+                Shader.TileMode.CLAMP
+            ).asComposeRenderEffect()
+        }.getOrNull()
     }
 }
 
 @Composable
 fun LiquidGlassBox(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 24.dp,
+    cornerRadius: Dp = 18.dp,
     elevated: Boolean = false,
     accentGlow: Boolean = false,
     onClick: (() -> Unit)? = null,
@@ -157,6 +158,117 @@ fun LiquidGlassBox(
     )
 }
 
+/**
+ * High-contrast solid adaptive CTA pill button (Cryogenic-inspired),
+ * automatically colored from the active background with guaranteed readable ink.
+ */
+@Composable
+fun AdaptivePrimaryButton(
+    label: String,
+    icon: ImageVector? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 24.dp
+) {
+    val palette = LocalVeyraPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !palette.reducedMotion) 0.96f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "adaptive_cta_scale"
+    )
+
+    Row(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(palette.accentPrimary)
+            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(cornerRadius))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = palette.onAccent,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = palette.onAccent
+        )
+    }
+}
+
+/**
+ * Tactile dark frosted pill with a circular icon anchor, matching Image 1's nav pills.
+ */
+@Composable
+fun HudPillButton(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVeyraPalette.current
+    val shape = RoundedCornerShape(24.dp)
+    val bg = if (selected) palette.accentPrimary else palette.glassSurface
+    val fg = if (selected) palette.onAccent else palette.textPrimary
+    val badgeBg = if (selected) palette.onAccent.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.35f)
+    val borderColor = if (selected) Color.White.copy(alpha = 0.35f) else palette.glassSpecularTop
+
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(badgeBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = fg,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = fg
+        )
+    }
+}
+
 @Composable
 fun LiquidLoadingBar(
     progress: Int,
@@ -185,8 +297,7 @@ fun LiquidLoadingBar(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
                             palette.accentSecondary,
-                            palette.accentPrimary,
-                            Color.White.copy(alpha = 0.9f)
+                            palette.accentPrimary
                         )
                     )
                 )
@@ -208,13 +319,13 @@ fun LiquidAuroraCanvas(
         initialValue = 0f,
         targetValue = if (reducedMotion) 0f else (2f * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing),
+            animation = tween(durationMillis = 18000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "phase"
     )
 
-    val baseBg = if (isDark) Color(0xFF05060B) else Color(0xFFE7ECF8)
+    val baseBg = if (isDark) Color(0xFF06080C) else Color(0xFFE7ECF8)
 
     Canvas(
         modifier = modifier
@@ -238,74 +349,60 @@ fun LiquidAuroraCanvas(
             AnimatedBgPreset.CYBER_RIPPLE -> Color(0xFF38E4FF)
         }
 
-        // Floating liquid orbs with smooth refraction
         val orb1 = Offset(
-            x = w * (0.28f + 0.18f * cos(phase)),
-            y = h * (0.24f + 0.12f * sin(phase * 0.8f))
+            x = w * (0.28f + 0.16f * cos(phase)),
+            y = h * (0.24f + 0.10f * sin(phase * 0.8f))
         )
         val orb2 = Offset(
-            x = w * (0.76f + 0.15f * sin(phase * 1.1f)),
-            y = h * (0.62f + 0.16f * cos(phase * 0.9f))
-        )
-        val orb3 = Offset(
-            x = w * (0.45f + 0.22f * sin(phase + 1.8f)),
-            y = h * (0.85f + 0.08f * cos(phase * 1.3f))
+            x = w * (0.76f + 0.14f * sin(phase * 1.1f)),
+            y = h * (0.64f + 0.14f * cos(phase * 0.9f))
         )
 
-        val alphaScale = if (isDark) 1f else 0.68f
+        val alphaScale = if (isDark) 0.88f else 0.58f
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(c1.copy(alpha = 0.48f * alphaScale), Color.Transparent),
+                colors = listOf(c1.copy(alpha = 0.44f * alphaScale), Color.Transparent),
                 center = orb1,
-                radius = w * 0.85f
+                radius = w * 0.82f
             ),
-            radius = w * 0.85f,
+            radius = w * 0.82f,
             center = orb1
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(c2.copy(alpha = 0.42f * alphaScale), Color.Transparent),
+                colors = listOf(c2.copy(alpha = 0.38f * alphaScale), Color.Transparent),
                 center = orb2,
-                radius = w * 0.90f
+                radius = w * 0.88f
             ),
-            radius = w * 0.90f,
+            radius = w * 0.88f,
             center = orb2
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(accentPrimary.copy(alpha = 0.28f * alphaScale), Color.Transparent),
-                center = orb3,
-                radius = w * 0.72f
-            ),
-            radius = w * 0.72f,
-            center = orb3
         )
 
         if (preset == AnimatedBgPreset.PRISM_WAVES || preset == AnimatedBgPreset.LIQUID_AURORA) {
-            for (layer in 0..2) {
+            for (layer in 0..1) {
                 val path = Path()
-                val yBase = h * (0.36f + layer * 0.14f)
+                val yBase = h * (0.38f + layer * 0.16f)
                 path.moveTo(0f, yBase)
                 val step = w / 24f
                 for (i in 0..24) {
                     val x = i * step
-                    val wave = sin(phase + i * 0.35f + layer * 1.1f) * (h * 0.045f)
+                    val wave = sin(phase + i * 0.35f + layer * 1.1f) * (h * 0.04f)
                     path.lineTo(x, yBase + wave)
                 }
                 drawPath(
                     path = path,
-                    color = (if (layer % 2 == 0) c1 else c2).copy(alpha = 0.14f * alphaScale),
-                    style = Stroke(width = (3.5f - layer * 0.8f).dp.toPx())
+                    color = (if (layer == 0) c1 else c2).copy(alpha = 0.12f * alphaScale),
+                    style = Stroke(width = 2.5f.dp.toPx())
                 )
             }
         }
 
         if (preset == AnimatedBgPreset.CYBER_RIPPLE) {
             val center = Offset(w * 0.5f, h * 0.38f)
-            for (r in 1..5) {
-                val animR = ((r * 0.18f + (phase / (2f * PI.toFloat()))) % 1f) * w * 0.95f
+            for (r in 1..4) {
+                val animR = ((r * 0.22f + (phase / (2f * PI.toFloat()))) % 1f) * w * 0.90f
                 drawCircle(
-                    color = c2.copy(alpha = (1f - animR / (w * 0.95f)) * 0.22f * alphaScale),
+                    color = c2.copy(alpha = (1f - animR / (w * 0.90f)) * 0.18f * alphaScale),
                     radius = animR,
                     center = center,
                     style = Stroke(width = 1.5.dp.toPx())

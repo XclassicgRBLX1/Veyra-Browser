@@ -96,7 +96,11 @@ fun SettingsScreen(
                         }
                     }
 
-                    Text("Accent Color", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+                    SettingSwitch("Auto-Match Buttons to Background (Rust)", settings.autoMatchBackgroundButtons) {
+                        onUpdateSettings { s -> s.copy(autoMatchBackgroundButtons = it) }
+                    }
+
+                    Text("Manual Accent Color (when Auto-Match is off)", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(AccentPreset.entries) { preset ->
                             val selected = settings.accentPreset == preset

@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -79,6 +81,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -90,9 +93,17 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,6 +124,7 @@ import com.veyra.browser.ui.panels.PasswordManagerScreen
 import com.veyra.browser.ui.panels.SettingsScreen
 import com.veyra.browser.ui.panels.SiteShieldSheet
 import com.veyra.browser.ui.startpage.StartPageScreen
+import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LiquidLoadingBar
 import com.veyra.browser.ui.theme.LocalVeyraPalette
@@ -126,6 +138,7 @@ fun BrowserScreen(
 ) {
     val palette = LocalVeyraPalette.current
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
     val settings by vm.settings.collectAsState()
     val tabs by vm.tabs.collectAsState()
@@ -165,15 +178,38 @@ fun BrowserScreen(
     var showMenuSheet by remember { mutableStateOf(false) }
     var showTranslateDialog by remember { mutableStateOf(false) }
     var isEditingOmnibox by remember { mutableStateOf(false) }
-    var omniboxText by remember { mutableStateOf("") }
+    var omniboxValue by remember { mutableStateOf(TextFieldValue("")) }
+    var startSearchFocusTrigger by remember { mutableIntStateOf(0) }
     val addressFocusRequester = remember { FocusRequester() }
+
+    // Never allow toolbar omnibox edit state to linger when returning to Start Page
+    LaunchedEffect(activeTab.id, activeTab.isStartPage) {
+        if (activeTab.isStartPage) {
+            isEditingOmnibox = false
+        }
+    }
+
+    // Auto-focus toolbar omnibox whenever editing begins (fixes dead/unfocused top bar from Image 2)
+    LaunchedEffect(isEditingOmnibox) {
+        if (isEditingOmnibox) {
+            delay(50)
+            runCatching {
+                addressFocusRequester.requestFocus()
+                keyboard?.show()
+            }
+        }
+    }
 
     LaunchedEffect(focusAddressTrigger) {
         if (focusAddressTrigger > 0) {
-            isEditingOmnibox = true
-            omniboxText = activeTab.url
-            delay(60)
-            runCatching { addressFocusRequester.requestFocus() }
+            if (activeTab.isStartPage) {
+                isEditingOmnibox = false
+                startSearchFocusTrigger++
+            } else {
+                val url = activeTab.url
+                omniboxValue = TextFieldValue(url, TextRange(0, url.length))
+                isEditingOmnibox = true
+            }
         }
     }
 
@@ -184,11 +220,23 @@ fun BrowserScreen(
         }
     }
 
+    fun submitToolbarUrl(raw: String = omniboxValue.text) {
+        val q = raw.trim()
+        isEditingOmnibox = false
+        keyboard?.hide()
+        if (q.isNotEmpty()) {
+            vm.navigateTo(q)
+        }
+    }
+
     BackHandler(enabled = true) {
         when {
             customVideoView != null -> customVideoView?.second?.onCustomViewHidden()
             activePanel != ActivePanel.NONE -> vm.setActivePanel(ActivePanel.NONE)
-            isEditingOmnibox -> isEditingOmnibox = false
+            isEditingOmnibox -> {
+                isEditingOmnibox = false
+                vm.clearSuggestions()
+            }
             findState.active -> vm.setFindActive(false)
             isFullscreen -> vm.toggleFullscreen()
             else -> vm.goBack()
@@ -208,23 +256,29 @@ fun BrowserScreen(
                 BrowserToolbar(
                     activeTab = activeTab,
                     tabsCount = tabs.size,
-                    isEditing = isEditingOmnibox,
-                    omniboxText = omniboxText,
+                    isEditing = isEditingOmnibox && !activeTab.isStartPage,
+                    omniboxValue = omniboxValue,
                     compact = settings.compactToolbar,
                     focusRequester = addressFocusRequester,
-                    onOmniboxTextChange = {
-                        omniboxText = it
-                        vm.updateOmniboxQuery(it)
+                    onOmniboxValueChange = {
+                        omniboxValue = it
+                        vm.updateOmniboxQuery(it.text)
                     },
                     onStartEdit = {
-                        omniboxText = activeTab.url
-                        isEditingOmnibox = true
+                        if (activeTab.isStartPage) {
+                            isEditingOmnibox = false
+                            startSearchFocusTrigger++
+                        } else {
+                            val url = activeTab.url
+                            omniboxValue = TextFieldValue(url, TextRange(0, url.length))
+                            isEditingOmnibox = true
+                        }
                     },
-                    onSubmitUrl = {
+                    onSubmitUrl = { submitToolbarUrl() },
+                    onCancelEdit = {
                         isEditingOmnibox = false
-                        vm.navigateTo(omniboxText)
+                        vm.clearSuggestions()
                     },
-                    onCancelEdit = { isEditingOmnibox = false },
                     onBack = { vm.goBack() },
                     onForward = { vm.goForward() },
                     onReloadOrStop = { vm.reloadOrStop() },
@@ -249,7 +303,7 @@ fun BrowserScreen(
                 )
             }
 
-            // Main Content Area: Start Page OR Real Chromium WebView OR Safe Browsing Warning OR Reader Mode
+            // Main Content Area: Start Page OR Real Chromium WebView
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (activeTab.isStartPage) {
                     StartPageScreen(
@@ -263,6 +317,10 @@ fun BrowserScreen(
                         totalBlocked = totalBlocked,
                         suggestions = suggestions,
                         historySuggestions = historySuggestions,
+                        focusSearchTrigger = startSearchFocusTrigger,
+                        onSearchFocused = {
+                            isEditingOmnibox = false
+                        },
                         onQueryChanged = vm::updateOmniboxQuery,
                         onNavigate = { vm.navigateTo(it) },
                         onSelectSearchEngine = { eng ->
@@ -279,7 +337,7 @@ fun BrowserScreen(
                         onOpenPrivateTab = { vm.createNewTab(isPrivate = true) }
                     )
                 } else {
-                    // Real Android System WebView (Chromium)
+                    // Real Android System WebView (Chromium) inside safe SwipeRefreshLayout
                     AndroidView(
                         factory = { ctx ->
                             SwipeRefreshLayout(ctx).apply {
@@ -295,9 +353,11 @@ fun BrowserScreen(
                         },
                         update = { swipeLayout ->
                             val wv = vm.webViewPool.getWebView(activeTab)
+                            swipeLayout.setOnChildScrollUpCallback { _, _ ->
+                                wv.canScrollVertically(-1)
+                            }
                             val currentChild = if (swipeLayout.childCount > 1) swipeLayout.getChildAt(1) else null
                             if (currentChild !== wv) {
-                                // Keep SwipeRefreshLayout's internal circle view (index 0) and swap WebView cleanly
                                 val toRemove = mutableListOf<android.view.View>()
                                 for (i in 0 until swipeLayout.childCount) {
                                     val c = swipeLayout.getChildAt(i)
@@ -318,7 +378,6 @@ fun BrowserScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    // Reader Mode Overlay
                     readerArticle?.let { article ->
                         if (activeTab.isReaderModeActive) {
                             ReaderModeOverlay(
@@ -328,7 +387,6 @@ fun BrowserScreen(
                         }
                     }
 
-                    // Safe Browsing Threat Interstitial
                     activeTab.safeBrowsingThreatUrl?.let { badUrl ->
                         SafeBrowsingInterstitial(
                             threatUrl = badUrl,
@@ -338,51 +396,52 @@ fun BrowserScreen(
                     }
                 }
 
-                // Autocomplete dropdown when editing top/bottom omnibox
-                if (isEditingOmnibox && (suggestions.isNotEmpty() || historySuggestions.isNotEmpty())) {
-                    LiquidGlassBox(
+                // Toolbar autocomplete dropdown ONLY when browsing a webpage (never overlapping StartPage)
+                if (!activeTab.isStartPage && isEditingOmnibox &&
+                    omniboxValue.text.isNotBlank() &&
+                    (suggestions.isNotEmpty() || historySuggestions.isNotEmpty())
+                ) {
+                    Column(
                         modifier = Modifier
                             .align(
                                 if (settings.addressBarPosition == AddressBarPosition.TOP) Alignment.TopCenter
                                 else Alignment.BottomCenter
                             )
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        cornerRadius = 20.dp,
-                        elevated = true
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.surfaceSolid.copy(alpha = 0.96f))
+                            .border(1.dp, palette.accentPrimary.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .padding(vertical = 4.dp)
                     ) {
-                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                            historySuggestions.take(3).forEach { h ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            isEditingOmnibox = false
-                                            vm.navigateTo(h.url)
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Rounded.History, contentDescription = null, tint = palette.accentSecondary, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(h.title, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
+                        historySuggestions.take(3).forEachIndexed { idx, h ->
+                            if (idx > 0) HorizontalDivider(color = palette.hairline, thickness = 0.5.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { submitToolbarUrl(h.url) }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.History, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(h.title, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            suggestions.take(4).forEach { sug ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            isEditingOmnibox = false
-                                            vm.navigateTo(sug)
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(sug, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
+                        }
+                        suggestions.take(4).forEachIndexed { idx, sug ->
+                            if (idx > 0 || historySuggestions.isNotEmpty()) {
+                                HorizontalDivider(color = palette.hairline, thickness = 0.5.dp)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { submitToolbarUrl(sug) }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(sug, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -390,90 +449,82 @@ fun BrowserScreen(
 
                 // Pop-up Blocked Banner
                 activeTab.lastBlockedPopupUrl?.let {
-                    LiquidGlassBox(
+                    Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(14.dp),
-                        cornerRadius = 18.dp,
-                        elevated = true
+                            .padding(14.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceSolid.copy(alpha = 0.95f))
+                            .border(1.dp, palette.accentPrimary.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Pop-up blocked (${activeTab.blockedPopupsCount})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.textPrimary
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = "Allow",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = palette.accentPrimary,
-                                modifier = Modifier.clickable { vm.allowBlockedPopupOnce() }
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = "Dismiss",
-                                tint = palette.textMuted,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable {
-                                        vm.onTabUpdated(activeTab.id) { t -> t.copy(lastBlockedPopupUrl = null) }
-                                    }
-                            )
-                        }
+                        Text(
+                            text = "Pop-up blocked (${activeTab.blockedPopupsCount})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textPrimary
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "Allow",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = palette.accentPrimary,
+                            modifier = Modifier.clickable { vm.allowBlockedPopupOnce() }
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Dismiss",
+                            tint = palette.textMuted,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable {
+                                    vm.onTabUpdated(activeTab.id) { t -> t.copy(lastBlockedPopupUrl = null) }
+                                }
+                        )
                     }
                 }
 
                 // Autofill Floating Pill
-                if (autofillCandidates.isNotEmpty() || (autofillProfile.email.isNotBlank() && activeTab.url.startsWith("http"))) {
-                    // Only show if user actually focused a login field (autofillCandidates is cleared otherwise)
-                }
                 if (autofillCandidates.isNotEmpty()) {
-                    LiquidGlassBox(
+                    Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(14.dp),
-                        cornerRadius = 18.dp,
-                        elevated = true,
-                        accentGlow = true
+                            .padding(14.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.surfaceSolid.copy(alpha = 0.96f))
+                            .border(1.dp, palette.accentPrimary.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.Key, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(18.dp))
-                            autofillCandidates.take(2).forEach { cred ->
-                                Text(
-                                    text = "Fill ${cred.username}",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = palette.textPrimary,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(palette.accentPrimary.copy(alpha = 0.24f))
-                                        .clickable { vm.applyAutofillCredential(cred) }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                            if (autofillProfile.email.isNotBlank()) {
-                                Text(
-                                    text = "Profile",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = palette.accentSecondary,
-                                    modifier = Modifier.clickable { vm.applyAutofillProfile() }
-                                )
-                            }
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = "Close",
-                                tint = palette.textMuted,
-                                modifier = Modifier.size(18.dp).clickable { vm.dismissAutofillBar() }
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(18.dp))
+                        autofillCandidates.take(2).forEach { cred ->
+                            Text(
+                                text = "Fill ${cred.username}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = palette.onAccent,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(palette.accentPrimary)
+                                    .clickable { vm.applyAutofillCredential(cred) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
+                        if (autofillProfile.email.isNotBlank()) {
+                            Text(
+                                text = "Profile",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.accentPrimary,
+                                modifier = Modifier.clickable { vm.applyAutofillProfile() }
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = palette.textMuted,
+                            modifier = Modifier.size(18.dp).clickable { vm.dismissAutofillBar() }
+                        )
                     }
                 }
             }
@@ -483,23 +534,29 @@ fun BrowserScreen(
                 BrowserToolbar(
                     activeTab = activeTab,
                     tabsCount = tabs.size,
-                    isEditing = isEditingOmnibox,
-                    omniboxText = omniboxText,
+                    isEditing = isEditingOmnibox && !activeTab.isStartPage,
+                    omniboxValue = omniboxValue,
                     compact = settings.compactToolbar,
                     focusRequester = addressFocusRequester,
-                    onOmniboxTextChange = {
-                        omniboxText = it
-                        vm.updateOmniboxQuery(it)
+                    onOmniboxValueChange = {
+                        omniboxValue = it
+                        vm.updateOmniboxQuery(it.text)
                     },
                     onStartEdit = {
-                        omniboxText = activeTab.url
-                        isEditingOmnibox = true
+                        if (activeTab.isStartPage) {
+                            isEditingOmnibox = false
+                            startSearchFocusTrigger++
+                        } else {
+                            val url = activeTab.url
+                            omniboxValue = TextFieldValue(url, TextRange(0, url.length))
+                            isEditingOmnibox = true
+                        }
                     },
-                    onSubmitUrl = {
+                    onSubmitUrl = { submitToolbarUrl() },
+                    onCancelEdit = {
                         isEditingOmnibox = false
-                        vm.navigateTo(omniboxText)
+                        vm.clearSuggestions()
                     },
-                    onCancelEdit = { isEditingOmnibox = false },
                     onBack = { vm.goBack() },
                     onForward = { vm.goForward() },
                     onReloadOrStop = { vm.reloadOrStop() },
@@ -514,26 +571,16 @@ fun BrowserScreen(
 
         // Fullscreen Exit Pill
         if (isFullscreen) {
-            LiquidGlassBox(
+            AdaptivePrimaryButton(
+                label = "Exit",
+                icon = Icons.Rounded.FullscreenExit,
+                onClick = { vm.toggleFullscreen() },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(16.dp),
-                cornerRadius = 20.dp,
-                elevated = true,
-                onClick = { vm.toggleFullscreen() }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.FullscreenExit, contentDescription = "Exit Fullscreen", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Exit", style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
-                }
-            }
+                    .padding(16.dp)
+            )
         }
 
-        // HTML5 Custom Fullscreen Video View
         customVideoView?.let { (videoView, _) ->
             AndroidView(
                 factory = { videoView },
@@ -541,7 +588,6 @@ fun BrowserScreen(
             )
         }
 
-        // Overlay Panels (Tab Switcher, Settings, Bookmarks, History, Downloads, Passwords, Background Studio, DevTools, Site Shield)
         AnimatedVisibility(
             visible = activePanel != ActivePanel.NONE,
             enter = fadeIn(),
@@ -674,7 +720,6 @@ fun BrowserScreen(
             }
         }
 
-        // Toast / Snackbar
         toastMessage?.let { msg ->
             Snackbar(
                 modifier = Modifier
@@ -686,11 +731,10 @@ fun BrowserScreen(
         }
     }
 
-    // Liquid Glass Menu Bottom Sheet
     if (showMenuSheet) {
         ModalBottomSheet(
             onDismissRequest = { showMenuSheet = false },
-            containerColor = palette.glassElevated,
+            containerColor = palette.surfaceSolid,
             contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
         ) {
             BrowserActionMenu(
@@ -724,7 +768,6 @@ fun BrowserScreen(
         }
     }
 
-    // Translate Language Picker Dialog
     if (showTranslateDialog) {
         AlertDialog(
             onDismissRequest = { showTranslateDialog = false },
@@ -764,7 +807,6 @@ fun BrowserScreen(
         )
     }
 
-    // Dangerous Download Warning Dialog
     pendingDownload?.let { dl ->
         AlertDialog(
             onDismissRequest = { vm.confirmPendingDownload(false) },
@@ -781,7 +823,6 @@ fun BrowserScreen(
         )
     }
 
-    // Save Password Prompt Dialog
     pendingCredential?.let { cred ->
         AlertDialog(
             onDismissRequest = { vm.confirmSaveCredential(false) },
@@ -796,7 +837,6 @@ fun BrowserScreen(
         )
     }
 
-    // Site Hardware/Location Permission Prompt Dialog
     pendingPermission?.let { perm ->
         AlertDialog(
             onDismissRequest = { vm.resolvePermissionPrompt(allow = false, remember = false) },
@@ -821,10 +861,10 @@ private fun BrowserToolbar(
     activeTab: com.veyra.browser.data.model.BrowserTab,
     tabsCount: Int,
     isEditing: Boolean,
-    omniboxText: String,
+    omniboxValue: TextFieldValue,
     compact: Boolean,
     focusRequester: FocusRequester,
-    onOmniboxTextChange: (String) -> Unit,
+    onOmniboxValueChange: (TextFieldValue) -> Unit,
     onStartEdit: () -> Unit,
     onSubmitUrl: () -> Unit,
     onCancelEdit: () -> Unit,
@@ -846,7 +886,7 @@ private fun BrowserToolbar(
     ) {
         LiquidGlassBox(
             modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 26.dp,
+            cornerRadius = 24.dp,
             elevated = true,
             accentGlow = activeTab.isPrivate
         ) {
@@ -890,13 +930,14 @@ private fun BrowserToolbar(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.backgroundBase.copy(alpha = 0.42f))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black.copy(alpha = 0.36f))
+                            .border(1.dp, palette.hairline, RoundedCornerShape(16.dp))
                             .clickable(enabled = !isEditing) { onStartEdit() }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (!activeTab.isStartPage) {
+                        if (!activeTab.isStartPage && !isEditing) {
                             Icon(
                                 imageVector = if (UrlAndSearchUtils.isSecureUrl(activeTab.url))
                                     Icons.Rounded.Lock else Icons.Rounded.Shield,
@@ -912,31 +953,91 @@ private fun BrowserToolbar(
 
                         if (isEditing) {
                             Box(modifier = Modifier.weight(1f)) {
+                                if (omniboxValue.text.isEmpty()) {
+                                    Text(
+                                        text = "Search or enter URL…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textMuted
+                                    )
+                                }
                                 BasicTextField(
-                                    value = omniboxText,
-                                    onValueChange = onOmniboxTextChange,
+                                    value = omniboxValue,
+                                    onValueChange = onOmniboxValueChange,
                                     singleLine = true,
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
                                     cursorBrush = SolidColor(palette.accentPrimary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                                    keyboardActions = KeyboardActions(onGo = { onSubmitUrl() }),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = { onSubmitUrl() },
+                                        onGo = { onSubmitUrl() },
+                                        onDone = { onSubmitUrl() },
+                                        onSend = { onSubmitUrl() }
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .focusRequester(focusRequester)
+                                        .onPreviewKeyEvent { event ->
+                                            if ((event.key == Key.Enter || event.key == Key.NumPadEnter) &&
+                                                event.type == KeyEventType.KeyUp
+                                            ) {
+                                                onSubmitUrl()
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
                                 )
                             }
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = "Cancel",
-                                tint = palette.textMuted,
-                                modifier = Modifier.size(17.dp).clickable { onCancelEdit() }
-                            )
+                            if (omniboxValue.text.isNotEmpty()) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Clear",
+                                    tint = palette.textMuted,
+                                    modifier = Modifier
+                                        .padding(horizontal = 4.dp)
+                                        .size(17.dp)
+                                        .clickable { onOmniboxValueChange(TextFieldValue("")) }
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Cancel",
+                                    tint = palette.textMuted,
+                                    modifier = Modifier
+                                        .padding(horizontal = 4.dp)
+                                        .size(17.dp)
+                                        .clickable { onCancelEdit() }
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.accentPrimary)
+                                    .clickable { onSubmitUrl() }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "Go",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = palette.onAccent
+                                )
+                            }
                         } else {
+                            if (activeTab.isStartPage) {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = palette.accentPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
                             Text(
-                                text = if (activeTab.isStartPage) "Search or enter URL"
+                                text = if (activeTab.isStartPage) "Search the web…"
                                 else UrlAndSearchUtils.formatDisplayHost(activeTab.url),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (activeTab.isStartPage) palette.textMuted else palette.textPrimary,
+                                color = if (activeTab.isStartPage) palette.textSecondary else palette.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -979,11 +1080,11 @@ private fun BrowserToolbar(
                             )
                         }
 
-                        // Tab Switcher Pill
+                        // Adaptive Background-Matched Tab Switcher Pill
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(palette.accentPrimary.copy(alpha = 0.22f))
+                                .background(palette.accentPrimary)
                                 .clickable { onTabs() }
                                 .padding(horizontal = 9.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
@@ -991,7 +1092,7 @@ private fun BrowserToolbar(
                             Text(
                                 text = "$tabsCount",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = palette.textPrimary
+                                color = palette.onAccent
                             )
                         }
 
@@ -1071,27 +1172,29 @@ private fun BrowserActionMenu(
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .navigationBarsPadding()
     ) {
-        // Zoom bar
-        LiquidGlassBox(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Page Zoom", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onZoomOut) {
-                        Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", tint = palette.textPrimary)
-                    }
-                    Text(
-                        text = "${activeTab.zoomPercent}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.accentPrimary,
-                        modifier = Modifier.clickable { onZoomReset() }.padding(horizontal = 6.dp)
-                    )
-                    IconButton(onClick = onZoomIn) {
-                        Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", tint = palette.textPrimary)
-                    }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black.copy(alpha = 0.28f))
+                .border(1.dp, palette.hairline, RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("Page Zoom", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onZoomOut) {
+                    Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", tint = palette.textPrimary)
+                }
+                Text(
+                    text = "${activeTab.zoomPercent}%",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = palette.accentPrimary,
+                    modifier = Modifier.clickable { onZoomReset() }.padding(horizontal = 6.dp)
+                )
+                IconButton(onClick = onZoomIn) {
+                    Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", tint = palette.textPrimary)
                 }
             }
         }
@@ -1103,37 +1206,42 @@ private fun BrowserActionMenu(
             contentPadding = PaddingValues(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.height(340.dp)
+            modifier = Modifier.height(330.dp)
         ) {
             items(actions) { item ->
-                LiquidGlassBox(
-                    cornerRadius = 18.dp,
-                    elevated = item.highlighted,
-                    accentGlow = item.highlighted,
-                    onClick = item.onClick
+                val bg = if (item.highlighted) palette.accentPrimary else Color.Black.copy(alpha = 0.26f)
+                val fg = if (item.highlighted) palette.onAccent else palette.textPrimary
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(bg)
+                        .border(
+                            1.dp,
+                            if (item.highlighted) Color.White.copy(alpha = 0.35f) else palette.hairline,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable { item.onClick() }
+                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp, horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = item.label,
-                            tint = if (item.highlighted) palette.accentPrimary else palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textSecondary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.label,
+                        tint = fg,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (item.highlighted) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = fg,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -1151,40 +1259,38 @@ private fun FindInPageBar(
     onClose: () -> Unit
 ) {
     val palette = LocalVeyraPalette.current
-    LiquidGlassBox(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surfaceSolid)
+            .border(1.dp, palette.hairline, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 6.dp),
-        cornerRadius = 18.dp,
-        elevated = true
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text("Find in page…", color = palette.textMuted, style = MaterialTheme.typography.bodyMedium)
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
-                    cursorBrush = SolidColor(palette.accentPrimary),
-                    modifier = Modifier.fillMaxWidth()
-                )
+        Box(modifier = Modifier.weight(1f)) {
+            if (query.isEmpty()) {
+                Text("Find in page…", color = palette.textMuted, style = MaterialTheme.typography.bodyMedium)
             }
-            Text("$activeMatch/$totalMatches", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
-            IconButton(onClick = onPrev, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Previous", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-            }
-            IconButton(onClick = onNext, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Next", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-            }
-            IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close find", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                cursorBrush = SolidColor(palette.accentPrimary),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Text("$activeMatch/$totalMatches", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+        IconButton(onClick = onPrev, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Previous", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+        }
+        IconButton(onClick = onNext, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Next", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+        }
+        IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Rounded.Close, contentDescription = "Close find", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -1203,33 +1309,31 @@ private fun SafeBrowsingInterstitial(
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        LiquidGlassBox(modifier = Modifier.fillMaxWidth(), cornerRadius = 26.dp, elevated = true) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(Icons.Rounded.Warning, contentDescription = null, tint = palette.danger, modifier = Modifier.size(48.dp))
-                Text("Deceptive or Dangerous Site Ahead", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary, textAlign = TextAlign.Center)
-                Text(
-                    text = "VEYRA Safe Browsing blocked navigation to:\n$threatUrl",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textSecondary,
-                    textAlign = TextAlign.Center
-                )
-                LiquidGlassBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
-                    accentGlow = true,
-                    onClick = onBackToSafety
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
-                        Text("Back to Safety", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                    }
-                }
-                TextButton(onClick = onProceedAnyway) {
-                    Text("Proceed Anyway (Unsafe)", color = palette.danger)
-                }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(palette.surfaceSolid)
+                .border(1.dp, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(Icons.Rounded.Warning, contentDescription = null, tint = palette.danger, modifier = Modifier.size(44.dp))
+            Text("Deceptive or Dangerous Site Ahead", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary, textAlign = TextAlign.Center)
+            Text(
+                text = "VEYRA Safe Browsing blocked navigation to:\n$threatUrl",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary,
+                textAlign = TextAlign.Center
+            )
+            AdaptivePrimaryButton(
+                label = "Back to Safety",
+                onClick = onBackToSafety,
+                modifier = Modifier.fillMaxWidth()
+            )
+            TextButton(onClick = onProceedAnyway) {
+                Text("Proceed Anyway (Unsafe)", color = palette.danger)
             }
         }
     }

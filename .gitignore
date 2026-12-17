@@ -10,3 +10,5 @@ captures/
 .cxx/
 *.jks
 *.keystore
+rust/veyra_core/target/
+app/src/main/jniLibs/

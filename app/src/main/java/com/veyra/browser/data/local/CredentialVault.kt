@@ -17,19 +17,25 @@ class CredentialVault(context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    private val prefs: SharedPreferences = runCatching {
-        val masterKey = MasterKey.Builder(context.applicationContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context.applicationContext,
-            "veyra_encrypted_vault",
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-    }.getOrElse {
-        context.applicationContext.getSharedPreferences("veyra_vault_fallback", Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences = createEncryptedOrFallbackPrefs(context.applicationContext)
+
+    private fun createEncryptedOrFallbackPrefs(appCtx: Context): SharedPreferences {
+        return runCatching {
+            val masterKey = MasterKey.Builder(appCtx)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                appCtx,
+                "veyra_encrypted_vault",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }.getOrElse {
+            // If Android Keystore key was invalidated (backup/reinstall), reset the encrypted prefs file cleanly
+            runCatching { appCtx.deleteSharedPreferences("veyra_encrypted_vault") }
+            appCtx.getSharedPreferences("veyra_vault_fallback", Context.MODE_PRIVATE)
+        }
     }
 
     private val _credentials = MutableStateFlow(loadCredentials())
@@ -39,14 +45,14 @@ class CredentialVault(context: Context) {
     val autofillProfile: StateFlow<AutofillProfile> = _autofillProfile.asStateFlow()
 
     private fun loadCredentials(): List<SavedCredential> {
-        val raw = prefs.getString(KEY_CREDENTIALS, null) ?: return emptyList()
+        val raw = runCatching { prefs.getString(KEY_CREDENTIALS, null) }.getOrNull() ?: return emptyList()
         return runCatching { json.decodeFromString<List<SavedCredential>>(raw) }
             .getOrDefault(emptyList())
             .sortedByDescending { it.updatedAt }
     }
 
     private fun loadAutofillProfile(): AutofillProfile {
-        val raw = prefs.getString(KEY_AUTOFILL, null) ?: return AutofillProfile()
+        val raw = runCatching { prefs.getString(KEY_AUTOFILL, null) }.getOrNull() ?: return AutofillProfile()
         return runCatching { json.decodeFromString<AutofillProfile>(raw) }
             .getOrDefault(AutofillProfile())
     }

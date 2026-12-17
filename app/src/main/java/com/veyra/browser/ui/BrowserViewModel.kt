@@ -39,6 +39,8 @@ import com.veyra.browser.engine.UrlAndSearchUtils
 import com.veyra.browser.engine.VeyraDownloadManager
 import com.veyra.browser.engine.VeyraWebViewPool
 import com.veyra.browser.engine.WebViewCallbacks
+import com.veyra.browser.rust.AdaptivePaletteColors
+import com.veyra.browser.rust.VeyraNative
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -167,6 +169,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _weather = MutableStateFlow<WeatherData?>(null)
     val weather: StateFlow<WeatherData?> = _weather.asStateFlow()
 
+    private val _adaptivePalette = MutableStateFlow<AdaptivePaletteColors?>(null)
+    val adaptivePalette: StateFlow<AdaptivePaletteColors?> = _adaptivePalette.asStateFlow()
+
     private val _suggestions = MutableStateFlow<List<String>>(emptyList())
     val suggestions: StateFlow<List<String>> = _suggestions.asStateFlow()
 
@@ -212,6 +217,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             settingsRepo.settingsFlow.collect { latest ->
                 if (latest.widgets.showWeather) {
                     refreshWeather(latest.widgets.weatherCity)
+                }
+                if (latest.autoMatchBackgroundButtons) {
+                    val extracted = withContext(Dispatchers.IO) {
+                        VeyraNative.extractPaletteForBackground(app, latest.background)
+                    }
+                    _adaptivePalette.value = extracted
+                } else {
+                    _adaptivePalette.value = null
                 }
             }
         }
@@ -404,6 +417,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         _suggestions.value = emptyList()
         _historySuggestions.value = emptyList()
+        suggestionJob?.cancel()
         _readerArticle.value = null
         _autofillCandidates.value = emptyList()
 
@@ -533,6 +547,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val added = repo.toggleBookmark(tab.title, tab.url)
             showToast(if (added) "Bookmark saved" else "Bookmark removed")
         }
+    }
+
+    fun clearSuggestions() {
+        suggestionJob?.cancel()
+        _suggestions.value = emptyList()
+        _historySuggestions.value = emptyList()
     }
 
     fun updateOmniboxQuery(query: String) {

@@ -42,85 +42,93 @@ fun StartPageBackground(
             .fillMaxSize()
             .background(palette.backgroundBase)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(config.opacity.coerceIn(0.15f, 1f))
-                .backdropBlur(config.blurDp)
-        ) {
-            when (config.type) {
-                BackgroundType.ANIMATED -> {
-                    LiquidAuroraCanvas(
-                        preset = config.animatedPreset,
-                        accentPrimary = palette.accentPrimary,
-                        accentSecondary = palette.accentSecondary,
-                        isDark = palette.isDark,
-                        reducedMotion = palette.reducedMotion
-                    )
+        if (config.type == BackgroundType.VIDEO) {
+            val videoPath = config.customVideoPath
+            if (!videoPath.isNullOrBlank() && File(videoPath).exists()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(config.opacity.coerceIn(0.2f, 1f))
+                ) {
+                    LoopingVideoBackground(videoPath = videoPath)
                 }
-
-                BackgroundType.GRADIENT -> {
-                    val colors = config.gradientPreset.colors.map { Color(it) }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.linearGradient(colors = colors))
-                    )
-                }
-
-                BackgroundType.GALLERY -> {
-                    val resId = when (config.galleryWallpaper) {
-                        GalleryWallpaper.CRYSTAL_VORTEX -> R.drawable.wallpaper_crystal_vortex
-                        GalleryWallpaper.ABYSSAL_SILK -> R.drawable.wallpaper_abyssal_silk
-                        GalleryWallpaper.NEON_HORIZON -> R.drawable.wallpaper_neon_horizon
-                        GalleryWallpaper.FROSTED_QUARTZ -> R.drawable.wallpaper_frosted_quartz
+            } else {
+                LiquidAuroraCanvas(
+                    preset = config.animatedPreset,
+                    accentPrimary = palette.accentPrimary,
+                    accentSecondary = palette.accentSecondary,
+                    isDark = palette.isDark,
+                    reducedMotion = palette.reducedMotion,
+                    modifier = Modifier.alpha(config.opacity.coerceIn(0.2f, 1f))
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(config.opacity.coerceIn(0.2f, 1f))
+                    .backdropBlur(config.blurDp)
+            ) {
+                when (config.type) {
+                    BackgroundType.ANIMATED -> {
+                        LiquidAuroraCanvas(
+                            preset = config.animatedPreset,
+                            accentPrimary = palette.accentPrimary,
+                            accentSecondary = palette.accentSecondary,
+                            isDark = palette.isDark,
+                            reducedMotion = palette.reducedMotion
+                        )
                     }
-                    Image(
-                        painter = painterResource(id = resId),
-                        contentDescription = config.galleryWallpaper.displayName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
 
-                BackgroundType.CUSTOM_IMAGE -> {
-                    val file = config.customImagePath?.let { File(it) }
-                    if (file != null && file.exists()) {
-                        AsyncImage(
-                            model = file,
-                            contentDescription = "Custom Wallpaper",
+                    BackgroundType.GRADIENT -> {
+                        val colors = config.gradientPreset.colors.map { Color(it) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.linearGradient(colors = colors))
+                        )
+                    }
+
+                    BackgroundType.GALLERY -> {
+                        val resId = when (config.galleryWallpaper) {
+                            GalleryWallpaper.CRYSTAL_VORTEX -> R.drawable.wallpaper_crystal_vortex
+                            GalleryWallpaper.ABYSSAL_SILK -> R.drawable.wallpaper_abyssal_silk
+                            GalleryWallpaper.NEON_HORIZON -> R.drawable.wallpaper_neon_horizon
+                            GalleryWallpaper.FROSTED_QUARTZ -> R.drawable.wallpaper_frosted_quartz
+                        }
+                        Image(
+                            painter = painterResource(id = resId),
+                            contentDescription = config.galleryWallpaper.displayName,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                    } else {
-                        LiquidAuroraCanvas(
-                            preset = config.animatedPreset,
-                            accentPrimary = palette.accentPrimary,
-                            accentSecondary = palette.accentSecondary,
-                            isDark = palette.isDark,
-                            reducedMotion = palette.reducedMotion
-                        )
                     }
-                }
 
-                BackgroundType.VIDEO -> {
-                    val videoPath = config.customVideoPath
-                    if (!videoPath.isNullOrBlank() && File(videoPath).exists()) {
-                        LoopingVideoBackground(videoPath = videoPath)
-                    } else {
-                        LiquidAuroraCanvas(
-                            preset = config.animatedPreset,
-                            accentPrimary = palette.accentPrimary,
-                            accentSecondary = palette.accentSecondary,
-                            isDark = palette.isDark,
-                            reducedMotion = palette.reducedMotion
-                        )
+                    BackgroundType.CUSTOM_IMAGE -> {
+                        val file = config.customImagePath?.let { File(it) }
+                        if (file != null && file.exists()) {
+                            AsyncImage(
+                                model = file,
+                                contentDescription = "Custom Wallpaper",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            LiquidAuroraCanvas(
+                                preset = config.animatedPreset,
+                                accentPrimary = palette.accentPrimary,
+                                accentSecondary = palette.accentSecondary,
+                                isDark = palette.isDark,
+                                reducedMotion = palette.reducedMotion
+                            )
+                        }
                     }
+
+                    BackgroundType.VIDEO -> Unit
                 }
             }
         }
 
-        // Dimming layer
         val dimAlpha = if (isPrivate) (config.dimming + 0.25f).coerceAtMost(0.85f) else config.dimming
         if (dimAlpha > 0f) {
             Box(
@@ -158,7 +166,7 @@ private fun LoopingVideoBackground(videoPath: String) {
                             mediaPlayer.isLooping = true
                             mediaPlayer.setVolume(0f, 0f)
                             mediaPlayer.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
-                            mediaPlayer.setOnPreparedListener { it.start() }
+                            mediaPlayer.setOnPreparedListener { runCatching { it.start() } }
                             mediaPlayer.prepareAsync()
                         }
                     }

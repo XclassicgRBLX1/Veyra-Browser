@@ -1,8 +1,10 @@
 package com.veyra.browser.engine
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
@@ -61,12 +63,23 @@ interface WebViewCallbacks {
 }
 
 class VeyraWebViewPool(
-    private val context: Context,
+    appContext: Context,
     val devTools: DevToolsBridge,
     private val callbacks: WebViewCallbacks
 ) {
+    private val contextWrapper = MutableContextWrapper(appContext.applicationContext)
+    private val context: Context get() = contextWrapper
     private val webViews = ConcurrentHashMap<String, WebView>()
+    private val tabCurrentUrls = ConcurrentHashMap<String, String>()
     private val sitePermissionsCache = ConcurrentHashMap<String, SitePermissionEntity>()
+
+    fun attachActivity(activity: Activity) {
+        contextWrapper.baseContext = activity
+    }
+
+    fun detachActivity(appContext: Context) {
+        contextWrapper.baseContext = appContext.applicationContext
+    }
     private val desktopUa =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private var defaultMobileUa: String? = null
@@ -187,24 +200,29 @@ class VeyraWebViewPool(
             }
         }
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
-            WebSettingsCompat.setSafeBrowsingEnabled(wv.settings, settings.safeBrowsingEnabled)
-        }
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            val isDark = settings.themeMode != com.veyra.browser.data.model.ThemeMode.LIGHT
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, isDark)
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
+                WebSettingsCompat.setSafeBrowsingEnabled(wv.settings, settings.safeBrowsingEnabled)
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                val isDark = settings.themeMode != com.veyra.browser.data.model.ThemeMode.LIGHT
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, isDark)
+            }
         }
 
-        val cookieManager = CookieManager.getInstance()
-        val allowCookies = !isPrivate && (sitePerm?.cookiesEnabled ?: true)
-        cookieManager.setAcceptCookie(allowCookies || isPrivate)
-        cookieManager.setAcceptThirdPartyCookies(
-            wv,
-            allowCookies && !settings.blockThirdPartyCookies
-        )
+        runCatching {
+            val cookieManager = CookieManager.getInstance()
+            val allowCookies = !isPrivate && (sitePerm?.cookiesEnabled ?: true)
+            cookieManager.setAcceptCookie(allowCookies || isPrivate)
+            cookieManager.setAcceptThirdPartyCookies(
+                wv,
+                allowCookies && !settings.blockThirdPartyCookies
+            )
+        }
     }
 
     fun loadUrl(tabId: String, rawUrl: String) {
+        tabCurrentUrls[tabId] = rawUrl
         val wv = webViews[tabId] ?: return
         val headers = mutableMapOf<String, String>()
         if (currentSettings.doNotTrackEnabled) {
@@ -232,6 +250,7 @@ class VeyraWebViewPool(
     }
 
     fun hibernateTab(tabId: String) {
+        tabCurrentUrls.remove(tabId)
         val wv = webViews.remove(tabId) ?: return
         wv.post {
             (wv.parent as? ViewGroup)?.removeView(wv)
@@ -304,7 +323,9 @@ class VeyraWebViewPool(
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val reqUrl = request?.url?.toString() ?: return null
-                val pageHost = UrlAndSearchUtils.extractHost(view?.url ?: "")
+                // NEVER touch WebView methods on Chrome_IOThread; read cached tab URL instead
+                val currentPageUrl = tabCurrentUrls[tabId] ?: ""
+                val pageHost = UrlAndSearchUtils.extractHost(currentPageUrl)
                 val sitePerm = sitePermissionsCache[pageHost]
                 val shieldOn = sitePerm?.adShieldEnabled ?: true
 
@@ -336,6 +357,7 @@ class VeyraWebViewPool(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val currentUrl = url ?: return
+                tabCurrentUrls[tabId] = currentUrl
                 callbacks.onTabUpdated(tabId) {
                     it.copy(
                         url = currentUrl,
@@ -354,6 +376,7 @@ class VeyraWebViewPool(
             override fun onPageFinished(view: WebView?, url: String?) {
                 val wv = view ?: return
                 val finishedUrl = url ?: wv.url ?: ""
+                tabCurrentUrls[tabId] = finishedUrl
                 val title = wv.title?.takeIf { it.isNotBlank() }
                     ?: UrlAndSearchUtils.formatDisplayHost(finishedUrl)
 

@@ -1,6 +1,7 @@
 package com.veyra.browser.engine
 
 import android.webkit.WebResourceResponse
+import com.veyra.browser.rust.VeyraNative
 import java.io.ByteArrayInputStream
 import java.net.URI
 
@@ -111,6 +112,13 @@ object AdTrackerBlocker {
         blockTrackers: Boolean
     ): BlockCategory {
         if (!blockAds && !blockTrackers) return BlockCategory.NONE
+        if (VeyraNative.isNativeLoaded) {
+            return when (VeyraNative.classifyRequest(requestUrl, pageHost, blockAds, blockTrackers)) {
+                1 -> BlockCategory.AD
+                2 -> BlockCategory.TRACKER
+                else -> BlockCategory.NONE
+            }
+        }
         val uri = runCatching { URI(requestUrl) }.getOrNull() ?: return BlockCategory.NONE
         val host = (uri.host ?: "").lowercase()
         if (host.isBlank()) return BlockCategory.NONE

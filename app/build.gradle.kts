@@ -66,6 +66,12 @@ android {
             isReturnDefaultValues = true
         }
     }
+
+    lint {
+        abortOnError = true
+        textReport = true
+        textOutput = file("stdout")
+    }
 }
 
 dependencies {

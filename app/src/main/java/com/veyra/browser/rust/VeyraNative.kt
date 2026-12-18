@@ -233,6 +233,7 @@ data class ReadingListItem(
     val id: Long = 0L,
     val title: String = "",
     val url: String = "",
+    @SerialName("favicon_url") val faviconUrl: String? = null,
     val excerpt: String = "",
     @SerialName("is_read") val isRead: Boolean = false,
     @SerialName("added_at") val addedAt: Long = 0L
@@ -249,10 +250,36 @@ data class QuickNote(
 )
 
 @Serializable
+data class CommandActionConfig(
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val category: String = "page_actions",
+    @SerialName("icon_key") val iconKey: String = "Bolt",
+    val visible: Boolean = true,
+    val pinned: Boolean = false,
+    @SerialName("sort_order") val sortOrder: Int = 0
+)
+
+@Serializable
+data class CustomCommandShortcut(
+    val id: String = "",
+    val label: String = "",
+    val category: String = "browser_tools",
+    @SerialName("action_type") val actionType: String = "open_url",
+    val payload: String = "",
+    @SerialName("icon_key") val iconKey: String = "Link",
+    val visible: Boolean = true,
+    val pinned: Boolean = true,
+    @SerialName("sort_order") val sortOrder: Int = 0
+)
+
+@Serializable
 data class BrowserTab(
     val id: String = "",
     val title: String = "New Tab",
     val url: String = "",
+    @SerialName("favicon_url") val faviconUrl: String? = null,
     @SerialName("workspace_id") val workspaceId: String = "ws_personal",
     @SerialName("group_id") val groupId: String? = null,
     @SerialName("is_pinned") val isPinned: Boolean = false,
@@ -282,6 +309,7 @@ data class ClosedTabRecord(
     val id: String,
     val title: String,
     val url: String,
+    @SerialName("favicon_url") val faviconUrl: String? = null,
     @SerialName("is_private") val isPrivate: Boolean,
     @SerialName("closed_at") val closedAt: Long
 )
@@ -291,6 +319,7 @@ data class BookmarkItem(
     val id: Long,
     val title: String,
     val url: String,
+    @SerialName("favicon_url") val faviconUrl: String? = null,
     val folder: String = "General",
     @SerialName("created_at") val createdAt: Long = 0L
 )
@@ -300,6 +329,7 @@ data class HistoryItem(
     val id: Long,
     val title: String,
     val url: String,
+    @SerialName("favicon_url") val faviconUrl: String? = null,
     @SerialName("visit_count") val visitCount: Int = 1,
     @SerialName("last_visited_at") val lastVisitedAt: Long = 0L
 )
@@ -347,6 +377,7 @@ data class ShortcutItem(
     val id: Long,
     val title: String,
     val url: String,
+    @SerialName("favicon_url") val faviconUrl: String? = null,
     @SerialName("color_hex") val colorHex: Long = 0xFFD95BFF,
     @SerialName("sort_order") val sortOrder: Int = 0
 )
@@ -441,6 +472,9 @@ data class BrowserSnapshot(
     val shortcuts: List<ShortcutItem> = emptyList(),
     @SerialName("closed_tabs") val closedTabs: List<ClosedTabRecord> = emptyList(),
     @SerialName("last_session_urls") val lastSessionUrls: List<String> = emptyList(),
+    @SerialName("last_command_category") val lastCommandCategory: String = "all",
+    @SerialName("command_actions") val commandActions: List<CommandActionConfig> = emptyList(),
+    @SerialName("custom_command_shortcuts") val customCommandShortcuts: List<CustomCommandShortcut> = emptyList(),
     val credentials: List<SavedCredential> = emptyList(),
     @SerialName("autofill_profile") val autofillProfile: AutofillProfile = AutofillProfile(),
     @SerialName("total_ads_blocked") val totalAdsBlocked: Long = 0L,

@@ -6,6 +6,8 @@ import com.veyra.browser.rust.BrowserExtension
 import com.veyra.browser.rust.BrowserSettings
 import com.veyra.browser.rust.BrowserSnapshot
 import com.veyra.browser.rust.BrowserTab
+import com.veyra.browser.rust.CommandActionConfig
+import com.veyra.browser.rust.CustomCommandShortcut
 import com.veyra.browser.rust.CustomThemePreset
 import com.veyra.browser.rust.DownloadItem
 import com.veyra.browser.rust.DownloadStatus
@@ -67,6 +69,8 @@ class RustBridgeAndParserTest {
         val reading = ReadingListItem(id = 7L, title = "Rust Async", url = "https://rust-lang.org", isRead = false)
         val note = QuickNote(id = 9L, title = "Note", content = "Check cargo-ndk", pinned = true)
         val dl = DownloadItem(id = 12L, fileName = "veyra.apk", url = "https://veyra.dev/app.apk", mimeType = "application/vnd.android.package-archive", category = "Applications", status = DownloadStatus.PAUSED, speedBps = 204800L, etaSeconds = 15L)
+        val cmdAct = CommandActionConfig(id = "reader_mode", title = "Reader Mode", subtitle = "Clean view", category = "page_actions", iconKey = "AutoStories", visible = true, pinned = true, sortOrder = 0)
+        val cmdShortcut = CustomCommandShortcut(id = "cmd_1", label = "GitHub", category = "browser_tools", actionType = "open_url", payload = "https://github.com", pinned = true)
 
         val snap = BrowserSnapshot(
             workspaces = listOf(ws),
@@ -79,7 +83,10 @@ class RustBridgeAndParserTest {
             quickNotes = listOf(note),
             tabs = listOf(primaryTab, secondaryTab),
             activeTabId = "tab_a",
-            downloads = listOf(dl)
+            downloads = listOf(dl),
+            lastCommandCategory = "privacy_security",
+            commandActions = listOf(cmdAct),
+            customCommandShortcuts = listOf(cmdShortcut)
         )
 
         val decoded = VeyraNative.decodeSnapshot(VeyraNative.json.encodeToString(snap))
@@ -93,6 +100,9 @@ class RustBridgeAndParserTest {
         assertEquals("Cyber Mint", decoded.customThemes.first().name)
         assertEquals("Rust Async", decoded.readingList.first().title)
         assertTrue(decoded.quickNotes.first().pinned)
+        assertEquals("privacy_security", decoded.lastCommandCategory)
+        assertEquals("Reader Mode", decoded.commandActions.first().title)
+        assertEquals("https://github.com", decoded.customCommandShortcuts.first().payload)
     }
 
     @Test

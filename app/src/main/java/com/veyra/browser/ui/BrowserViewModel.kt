@@ -137,6 +137,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _thumbnails = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val thumbnails: StateFlow<Map<String, Bitmap>> = _thumbnails.asStateFlow()
 
+    private val _favicons = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val favicons: StateFlow<Map<String, Bitmap>> = _favicons.asStateFlow()
+
     private val _activePanel = MutableStateFlow(ActivePanel.NONE)
     val activePanel: StateFlow<ActivePanel> = _activePanel.asStateFlow()
 
@@ -388,7 +391,80 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun addActiveToReadingList() {
         val tab = _snapshot.value.focusedTab
         if (tab.isStartPage || tab.url.isBlank()) return
-        dispatchRust("add_to_reading_list", mapOf("title" to JsonPrimitive(tab.title), "url" to JsonPrimitive(tab.url), "excerpt" to JsonPrimitive(VeyraNative.formatDisplayHost(tab.url))))
+        dispatchRust(
+            "add_to_reading_list",
+            buildMap {
+                put("title", JsonPrimitive(tab.title))
+                put("url", JsonPrimitive(tab.url))
+                put("favicon_url", tab.faviconUrl?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("excerpt", JsonPrimitive(VeyraNative.formatDisplayHost(tab.url)))
+            }
+        )
+    }
+
+    // --- Command Center Customization ---
+    fun setCommandCategory(category: String) {
+        dispatchRust("set_command_category", mapOf("category" to JsonPrimitive(category)))
+    }
+    fun toggleCommandPinned(id: String) {
+        dispatchRust("toggle_command_pinned", mapOf("id" to JsonPrimitive(id)))
+    }
+    fun toggleCommandVisible(id: String) {
+        dispatchRust("toggle_command_visible", mapOf("id" to JsonPrimitive(id)))
+    }
+    fun reorderCommandAction(fromId: String, toId: String) {
+        dispatchRust("reorder_command_action", mapOf("from_id" to JsonPrimitive(fromId), "to_id" to JsonPrimitive(toId)))
+    }
+    fun addCustomCommandShortcut(
+        label: String, category: String, actionType: String, payload: String, iconKey: String, pinned: Boolean
+    ) {
+        dispatchRust(
+            "add_custom_command_shortcut",
+            mapOf(
+                "label" to JsonPrimitive(label),
+                "category" to JsonPrimitive(category),
+                "action_type" to JsonPrimitive(actionType),
+                "payload" to JsonPrimitive(payload),
+                "icon_key" to JsonPrimitive(iconKey),
+                "pinned" to JsonPrimitive(pinned)
+            )
+        )
+    }
+    fun deleteCustomCommandShortcut(id: String) {
+        dispatchRust("delete_custom_command_shortcut", mapOf("id" to JsonPrimitive(id)))
+    }
+    fun resetCommandCenter() { dispatchRust("reset_command_center") }
+    fun toggleDarkReaderExtension() {
+        val dr = _snapshot.value.extensions.firstOrNull { it.id == "ext_dark_reader" }
+        if (dr != null) {
+            if (!dr.installed) installExtension(dr.id) else toggleExtension(dr.id)
+            webViewPool.findWebView(_snapshot.value.focusedTab.id)?.let { wv ->
+                if (!dr.enabled) {
+                    val script = VeyraNative.getExtensionScriptForUrl(_snapshot.value.focusedTab.url)
+                    if (script.isNotBlank()) wv.evaluateJavascript(script, null)
+                } else {
+                    wv.reload()
+                }
+            }
+            showToast(if (!dr.enabled) "Dark Reader enabled" else "Dark Reader disabled")
+        }
+    }
+    fun runCustomCommandShortcut(shortcut: com.veyra.browser.rust.CustomCommandShortcut) {
+        when (shortcut.actionType) {
+            "open_url" -> navigateTo(shortcut.payload)
+            "search_query" -> navigateTo(shortcut.payload)
+            "run_js" -> {
+                val tab = _snapshot.value.focusedTab
+                val wv = webViewPool.findWebView(tab.id)
+                if (wv == null || tab.isStartPage) {
+                    showToast("Open a website to run page script")
+                } else {
+                    wv.evaluateJavascript(shortcut.payload, null)
+                    showToast("Ran ${shortcut.label}")
+                }
+            }
+            else -> navigateTo(shortcut.payload)
+        }
     }
     fun toggleReadingListRead(id: Long) { dispatchRust("toggle_reading_list_read", mapOf("id" to JsonPrimitive(id))) }
     fun deleteReadingListItem(id: Long) { dispatchRust("delete_reading_list_item", mapOf("id" to JsonPrimitive(id))) }
@@ -527,8 +603,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleBookmarkActive() { dispatchRust("toggle_bookmark_active") }
-    fun addBookmark(title: String, url: String, folder: String) {
-        dispatchRust("add_bookmark", mapOf("title" to JsonPrimitive(title), "url" to JsonPrimitive(url), "folder" to JsonPrimitive(folder)))
+    fun addBookmark(title: String, url: String, folder: String, faviconUrl: String? = null) {
+        dispatchRust(
+            "add_bookmark",
+            buildMap {
+                put("title", JsonPrimitive(title))
+                put("url", JsonPrimitive(url))
+                put("favicon_url", faviconUrl?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("folder", JsonPrimitive(folder))
+            }
+        )
     }
     fun deleteBookmark(id: Long) { dispatchRust("delete_bookmark", mapOf("id" to JsonPrimitive(id))) }
     fun importBookmarksHtml(html: String) { dispatchRust("import_bookmarks_html", mapOf("html" to JsonPrimitive(html))) }
@@ -784,6 +868,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         tabId: String,
         url: String? = null,
         title: String? = null,
+        faviconUrl: String? = null,
         isLoading: Boolean? = null,
         progress: Int? = null,
         canGoBack: Boolean? = null,
@@ -806,6 +891,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 put("tab_id", JsonPrimitive(tabId))
                 if (url != null) put("url", JsonPrimitive(url))
                 if (title != null) put("title", JsonPrimitive(title))
+                if (faviconUrl != null) put("favicon_url", JsonPrimitive(faviconUrl))
                 if (isLoading != null) put("is_loading", JsonPrimitive(isLoading))
                 if (progress != null) put("progress", JsonPrimitive(progress))
                 if (canGoBack != null) put("can_go_back", JsonPrimitive(canGoBack))
@@ -826,19 +912,41 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onPageStateChanged(
-        tabId: String, url: String?, title: String?, isLoading: Boolean?, progress: Int?,
+        tabId: String, url: String?, title: String?, faviconUrl: String?, isLoading: Boolean?, progress: Int?,
         canGoBack: Boolean?, canGoForward: Boolean?, isReaderAvailable: Boolean?,
         safeBrowsingThreatUrl: String?, blockedPopupUrl: String?
     ) {
         dispatchTabPatch(
-            tabId = tabId, url = url, title = title, isLoading = isLoading, progress = progress,
-            canGoBack = canGoBack, canGoForward = canGoForward, isReaderAvailable = isReaderAvailable,
-            safeBrowsingThreatUrl = safeBrowsingThreatUrl, blockedPopupUrl = blockedPopupUrl
+            tabId = tabId, url = url, title = title, faviconUrl = faviconUrl, isLoading = isLoading,
+            progress = progress, canGoBack = canGoBack, canGoForward = canGoForward,
+            isReaderAvailable = isReaderAvailable, safeBrowsingThreatUrl = safeBrowsingThreatUrl,
+            blockedPopupUrl = blockedPopupUrl
         )
     }
 
+    override fun onFaviconBitmapReceived(tabId: String, url: String, bitmap: Bitmap) {
+        val host = VeyraNative.extractHost(url)
+        if (host.isBlank()) return
+        val tab = _snapshot.value.tabs.firstOrNull { it.id == tabId }
+        if (tab?.isPrivate == true) return
+        _favicons.update { current ->
+            val trimmed = if (current.size > 60) {
+                current.entries.drop(10).associate { it.key to it.value }
+            } else current
+            trimmed + (host to bitmap)
+        }
+    }
+
     override fun onPageVisited(title: String, url: String) {
-        dispatchRust("record_visit", mapOf("title" to JsonPrimitive(title), "url" to JsonPrimitive(url)))
+        val tabFav = _snapshot.value.tabs.firstOrNull { it.url == url }?.faviconUrl
+        dispatchRust(
+            "record_visit",
+            buildMap {
+                put("title", JsonPrimitive(title))
+                put("url", JsonPrimitive(url))
+                put("favicon_url", tabFav?.let { JsonPrimitive(it) } ?: JsonNull)
+            }
+        )
     }
 
     override fun onBlockedResource(tabId: String, category: Int) {

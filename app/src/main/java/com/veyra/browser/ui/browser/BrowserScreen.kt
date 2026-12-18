@@ -17,10 +17,8 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,64 +30,34 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddToHomeScreen
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
-import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.ViewSidebar
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,7 +76,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -154,6 +121,7 @@ import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LiquidGlassRole
 import com.veyra.browser.ui.theme.LiquidLoadingBar
 import com.veyra.browser.ui.theme.LocalVeyraPalette
+import com.veyra.browser.ui.theme.SiteFavicon
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -176,6 +144,7 @@ fun BrowserScreen(
     val split = snap.splitScreen
 
     val thumbnails by vm.thumbnails.collectAsState()
+    val favicons by vm.favicons.collectAsState()
     val activePanel by vm.activePanel.collectAsState()
     val sidebarOpen by vm.sidebarOpen.collectAsState()
     val isFullscreen by vm.isFullscreen.collectAsState()
@@ -306,6 +275,7 @@ fun BrowserScreen(
             if (!hideChrome && settings.addressBarPosition == AddressBarPosition.TOP) {
                 BrowserToolbar(
                     activeTab = focusedTab,
+                    favicons = favicons,
                     tabsCount = snap.workspaceTabs.size,
                     isEditing = isEditingOmnibox && !focusedTab.isStartPage,
                     omniboxValue = omniboxValue,
@@ -338,7 +308,7 @@ fun BrowserScreen(
                     onReader = { vm.toggleReaderMode() },
                     onShield = { vm.setActivePanel(ActivePanel.SITE_SHIELD) },
                     onTabs = { vm.setActivePanel(ActivePanel.TAB_SWITCHER) },
-                    onMenu = { showMenuSheet = true }
+                    onMenu = { showMenuSheet = !showMenuSheet }
                 )
             }
 
@@ -564,7 +534,14 @@ fun BrowserScreen(
                                     .padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.History, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(16.dp))
+                                SiteFavicon(
+                                    url = h.url,
+                                    title = h.title,
+                                    faviconUrl = h.faviconUrl,
+                                    cachedBitmap = favicons[VeyraNative.extractHost(h.url)],
+                                    size = 20.dp,
+                                    cornerRadius = 6.dp
+                                )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(h.title, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -664,12 +641,88 @@ fun BrowserScreen(
                         )
                     }
                 }
+
+                // Crystal Liquid Glass Command Center (sits inside viewport box so navigation toolbar stays uncovered!)
+                val darkReaderEnabled = remember(snap.extensions) {
+                    snap.extensions.firstOrNull { it.id == "ext_dark_reader" }?.let { it.installed && it.enabled } ?: false
+                }
+                CommandCenterOverlay(
+                    visible = showMenuSheet,
+                    activeTab = focusedTab,
+                    favicons = favicons,
+                    selectedCategory = snap.lastCommandCategory,
+                    commandActions = snap.commandActions,
+                    customShortcuts = snap.customCommandShortcuts,
+                    splitEnabled = split.enabled,
+                    isBookmarked = isBookmarked,
+                    isDarkReaderActive = darkReaderEnabled,
+                    onSelectCategory = { vm.setCommandCategory(it) },
+                    onExecuteBuiltIn = { actionId ->
+                        showMenuSheet = false
+                        when (actionId) {
+                            "new_tab" -> vm.createNewTab(isPrivate = false)
+                            "new_private_tab" -> vm.createNewTab(isPrivate = true)
+                            "duplicate_tab" -> vm.duplicateTab(focusedTab.id)
+                            "split_screen" -> if (split.enabled) vm.disableSplitScreen() else vm.enableSplitScreen()
+                            "vertical_sidebar" -> vm.toggleSidebar()
+                            "tab_switcher" -> vm.setActivePanel(ActivePanel.TAB_SWITCHER)
+                            "sleep_tab" -> vm.sleepTab(focusedTab.id)
+                            "desktop_site" -> vm.toggleDesktopMode()
+                            "toggle_bookmark" -> vm.toggleBookmarkActive()
+                            "bookmarks" -> vm.setActivePanel(ActivePanel.BOOKMARKS)
+                            "save_reading_list" -> vm.addActiveToReadingList()
+                            "reading_list" -> vm.setActivePanel(ActivePanel.READING_LIST)
+                            "history" -> vm.setActivePanel(ActivePanel.HISTORY)
+                            "downloads" -> vm.setActivePanel(ActivePanel.DOWNLOADS)
+                            "reader_mode" -> vm.toggleReaderMode()
+                            "translate" -> showTranslateDialog = true
+                            "find_in_page" -> vm.setFindActive(true)
+                            "app_mode" -> vm.toggleAppMode()
+                            "install_app" -> vm.installWebsiteAsAppShortcut()
+                            "pip_mode" -> vm.triggerPip()
+                            "qr_code" -> vm.setActivePanel(ActivePanel.QR_GENERATOR)
+                            "extensions" -> vm.setActivePanel(ActivePanel.EXTENSIONS)
+                            "quick_notes" -> vm.setActivePanel(ActivePanel.QUICK_NOTES)
+                            "dev_tools" -> vm.setActivePanel(ActivePanel.DEV_TOOLS)
+                            "site_shield" -> vm.setActivePanel(ActivePanel.SITE_SHIELD)
+                            "passwords" -> vm.setActivePanel(ActivePanel.PASSWORDS)
+                            "theme_studio" -> vm.setActivePanel(ActivePanel.THEME_STUDIO)
+                            "backgrounds" -> vm.setActivePanel(ActivePanel.BACKGROUND_CUSTOMIZER)
+                            "dark_reader_toggle" -> vm.toggleDarkReaderExtension()
+                            "fullscreen" -> vm.toggleFullscreen()
+                            "share" -> if (focusedTab.url.isNotBlank()) {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, focusedTab.title)
+                                    putExtra(Intent.EXTRA_TEXT, focusedTab.url)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Share via"))
+                            }
+                            "settings" -> vm.setActivePanel(ActivePanel.SETTINGS)
+                        }
+                    },
+                    onExecuteCustomShortcut = { sc ->
+                        showMenuSheet = false
+                        vm.runCustomCommandShortcut(sc)
+                    },
+                    onZoomIn = { vm.adjustZoom(10) },
+                    onZoomOut = { vm.adjustZoom(-10) },
+                    onZoomReset = { vm.adjustZoom(0, reset = true) },
+                    onTogglePinAction = vm::toggleCommandPinned,
+                    onToggleVisibleAction = vm::toggleCommandVisible,
+                    onReorderAction = vm::reorderCommandAction,
+                    onAddCustomShortcut = vm::addCustomCommandShortcut,
+                    onDeleteCustomShortcut = vm::deleteCustomCommandShortcut,
+                    onResetCustomization = vm::resetCommandCenter,
+                    onDismiss = { showMenuSheet = false }
+                )
             }
 
             // Bottom Liquid Glass Capsule Toolbar
             if (!hideChrome && settings.addressBarPosition == AddressBarPosition.BOTTOM) {
                 BrowserToolbar(
                     activeTab = focusedTab,
+                    favicons = favicons,
                     tabsCount = snap.workspaceTabs.size,
                     isEditing = isEditingOmnibox && !focusedTab.isStartPage,
                     omniboxValue = omniboxValue,
@@ -702,7 +755,7 @@ fun BrowserScreen(
                     onReader = { vm.toggleReaderMode() },
                     onShield = { vm.setActivePanel(ActivePanel.SITE_SHIELD) },
                     onTabs = { vm.setActivePanel(ActivePanel.TAB_SWITCHER) },
-                    onMenu = { showMenuSheet = true }
+                    onMenu = { showMenuSheet = !showMenuSheet }
                 )
             }
         }
@@ -742,6 +795,7 @@ fun BrowserScreen(
                 tabGroups = snap.tabGroups,
                 tabs = tabs,
                 activeTabId = focusedTab.id,
+                favicons = favicons,
                 onSwitchWorkspace = vm::switchWorkspace,
                 onCreateWorkspace = vm::createWorkspace,
                 onSelectTab = { id ->
@@ -944,52 +998,6 @@ fun BrowserScreen(
         }
     }
 
-    if (showMenuSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showMenuSheet = false },
-            containerColor = palette.surfaceSolid,
-            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
-        ) {
-            BrowserActionMenu(
-                activeTab = focusedTab,
-                splitEnabled = split.enabled,
-                isBookmarked = isBookmarked,
-                onNewTab = { showMenuSheet = false; vm.createNewTab(isPrivate = false) },
-                onNewPrivateTab = { showMenuSheet = false; vm.createNewTab(isPrivate = true) },
-                onDuplicateTab = { showMenuSheet = false; vm.duplicateTab(focusedTab.id) },
-                onToggleBookmark = { showMenuSheet = false; vm.toggleBookmarkActive() },
-                onSaveReadingList = { showMenuSheet = false; vm.addActiveToReadingList() },
-                onToggleSplitScreen = {
-                    showMenuSheet = false
-                    if (split.enabled) vm.disableSplitScreen() else vm.enableSplitScreen()
-                },
-                onToggleAppMode = { showMenuSheet = false; vm.toggleAppMode() },
-                onInstallWebApp = { showMenuSheet = false; vm.installWebsiteAsAppShortcut() },
-                onEnterPip = { showMenuSheet = false; vm.triggerPip() },
-                onFindInPage = { showMenuSheet = false; vm.setFindActive(true) },
-                onReaderMode = { showMenuSheet = false; vm.toggleReaderMode() },
-                onTranslate = { showMenuSheet = false; showTranslateDialog = true },
-                onZoomIn = { vm.adjustZoom(10) },
-                onZoomOut = { vm.adjustZoom(-10) },
-                onZoomReset = { vm.adjustZoom(0, reset = true) },
-                onToggleDesktop = { showMenuSheet = false; vm.toggleDesktopMode() },
-                onShare = {
-                    showMenuSheet = false
-                    if (focusedTab.url.isNotBlank()) {
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, focusedTab.title)
-                            putExtra(Intent.EXTRA_TEXT, focusedTab.url)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "Share via"))
-                    }
-                },
-                onFullscreen = { showMenuSheet = false; vm.toggleFullscreen() },
-                onOpenPanel = { panel -> showMenuSheet = false; vm.setActivePanel(panel) }
-            )
-        }
-    }
-
     if (showTranslateDialog) {
         AlertDialog(
             onDismissRequest = { showTranslateDialog = false },
@@ -1155,6 +1163,7 @@ private fun TabViewportPane(
 @Composable
 private fun BrowserToolbar(
     activeTab: BrowserTab,
+    favicons: Map<String, android.graphics.Bitmap>,
     tabsCount: Int,
     isEditing: Boolean,
     omniboxValue: TextFieldValue,
@@ -1228,7 +1237,18 @@ private fun BrowserToolbar(
                                 imageVector = if (isSecure) Icons.Rounded.Lock else Icons.Rounded.Shield,
                                 contentDescription = "Site Shield",
                                 tint = if (isSecure) palette.success else palette.accentPrimary,
-                                modifier = Modifier.size(16.dp).clickable { onShield() }
+                                modifier = Modifier.size(15.dp).clickable { onShield() }
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            SiteFavicon(
+                                url = activeTab.url,
+                                title = activeTab.title,
+                                faviconUrl = activeTab.faviconUrl,
+                                cachedBitmap = favicons[VeyraNative.extractHost(activeTab.url)],
+                                isPrivate = activeTab.isPrivate,
+                                isStartPage = false,
+                                size = 18.dp,
+                                cornerRadius = 5.dp
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                         }
@@ -1323,131 +1343,6 @@ private fun BrowserToolbar(
                 }
 
                 LiquidLoadingBar(progress = activeTab.progress, visible = activeTab.isLoading)
-            }
-        }
-    }
-}
-
-@Composable
-private fun BrowserActionMenu(
-    activeTab: BrowserTab,
-    splitEnabled: Boolean,
-    isBookmarked: Boolean,
-    onNewTab: () -> Unit,
-    onNewPrivateTab: () -> Unit,
-    onDuplicateTab: () -> Unit,
-    onToggleBookmark: () -> Unit,
-    onSaveReadingList: () -> Unit,
-    onToggleSplitScreen: () -> Unit,
-    onToggleAppMode: () -> Unit,
-    onInstallWebApp: () -> Unit,
-    onEnterPip: () -> Unit,
-    onFindInPage: () -> Unit,
-    onReaderMode: () -> Unit,
-    onTranslate: () -> Unit,
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
-    onZoomReset: () -> Unit,
-    onToggleDesktop: () -> Unit,
-    onShare: () -> Unit,
-    onFullscreen: () -> Unit,
-    onOpenPanel: (ActivePanel) -> Unit
-) {
-    val palette = LocalVeyraPalette.current
-
-    data class MenuAction(
-        val icon: ImageVector,
-        val label: String,
-        val highlighted: Boolean = false,
-        val onClick: () -> Unit
-    )
-
-    val actions = listOf(
-        MenuAction(Icons.Rounded.Add, "New Tab", onClick = onNewTab),
-        MenuAction(Icons.Rounded.VisibilityOff, "Private Tab", activeTab.isPrivate, onNewPrivateTab),
-        MenuAction(Icons.Rounded.Splitscreen, if (splitEnabled) "Exit Split" else "Split View", splitEnabled, onToggleSplitScreen),
-        MenuAction(Icons.Rounded.DesktopWindows, "Desktop Site", activeTab.isDesktopMode, onToggleDesktop),
-        MenuAction(if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (isBookmarked) "Bookmarked" else "Bookmark", isBookmarked, onToggleBookmark),
-        MenuAction(Icons.Rounded.Bookmarks, "Save Read", onClick = onSaveReadingList),
-        MenuAction(Icons.Rounded.AutoStories, "Reader", activeTab.isReaderModeActive, onReaderMode),
-        MenuAction(Icons.Rounded.Translate, "Translate", activeTab.isTranslated, onTranslate),
-        MenuAction(Icons.Rounded.Apps, "App Mode", activeTab.isAppMode, onToggleAppMode),
-        MenuAction(Icons.Rounded.AddToHomeScreen, "Install App", onClick = onInstallWebApp),
-        MenuAction(Icons.Rounded.PictureInPictureAlt, "PiP Window", onClick = onEnterPip),
-        MenuAction(Icons.Rounded.QrCode2, "QR Code", onClick = { onOpenPanel(ActivePanel.QR_GENERATOR) }),
-        MenuAction(Icons.Rounded.Extension, "Extensions", onClick = { onOpenPanel(ActivePanel.EXTENSIONS) }),
-        MenuAction(Icons.Rounded.Palette, "Theme Studio", onClick = { onOpenPanel(ActivePanel.THEME_STUDIO) }),
-        MenuAction(Icons.Rounded.Wallpaper, "Backgrounds", onClick = { onOpenPanel(ActivePanel.BACKGROUND_CUSTOMIZER) }),
-        MenuAction(Icons.Rounded.EditNote, "Quick Notes", onClick = { onOpenPanel(ActivePanel.QUICK_NOTES) }),
-        MenuAction(Icons.Rounded.Bookmark, "Bookmarks", onClick = { onOpenPanel(ActivePanel.BOOKMARKS) }),
-        MenuAction(Icons.Rounded.History, "History", onClick = { onOpenPanel(ActivePanel.HISTORY) }),
-        MenuAction(Icons.Rounded.Download, "Downloads", onClick = { onOpenPanel(ActivePanel.DOWNLOADS) }),
-        MenuAction(Icons.Rounded.Key, "Passwords", onClick = { onOpenPanel(ActivePanel.PASSWORDS) }),
-        MenuAction(Icons.Rounded.Search, "Find in Page", onClick = onFindInPage),
-        MenuAction(Icons.Rounded.ContentCopy, "Duplicate", onClick = onDuplicateTab),
-        MenuAction(Icons.Rounded.Fullscreen, "Fullscreen", onClick = onFullscreen),
-        MenuAction(Icons.Rounded.Share, "Share", onClick = onShare),
-        MenuAction(Icons.Rounded.Code, "DevTools", onClick = { onOpenPanel(ActivePanel.DEV_TOOLS) }),
-        MenuAction(Icons.Rounded.Settings, "Settings", onClick = { onOpenPanel(ActivePanel.SETTINGS) })
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .navigationBarsPadding()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color.Black.copy(alpha = 0.28f))
-                .border(1.dp, palette.hairline, RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text("Page Zoom", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onZoomOut) { Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", tint = palette.textPrimary) }
-                Text("${activeTab.zoomPercent}%", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = palette.accentPrimary, modifier = Modifier.clickable { onZoomReset() }.padding(horizontal = 6.dp))
-                IconButton(onClick = onZoomIn) { Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", tint = palette.textPrimary) }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            contentPadding = PaddingValues(bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.height(360.dp)
-        ) {
-            items(actions) { item ->
-                val bg = if (item.highlighted) palette.accentPrimary else Color.Black.copy(alpha = 0.26f)
-                val fg = if (item.highlighted) palette.onAccent else palette.textPrimary
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(bg)
-                        .border(1.dp, if (item.highlighted) Color.White.copy(alpha = 0.35f) else palette.hairline, RoundedCornerShape(14.dp))
-                        .clickable { item.onClick() }
-                        .padding(vertical = 11.dp, horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(imageVector = item.icon, contentDescription = item.label, tint = fg, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (item.highlighted) FontWeight.Bold else FontWeight.Medium),
-                        color = fg,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
         }
     }

@@ -79,6 +79,7 @@ import com.veyra.browser.rust.VeyraNative
 import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
+import com.veyra.browser.ui.theme.SiteFavicon
 import java.io.File
 import java.io.FileOutputStream
 
@@ -473,6 +474,14 @@ fun ReadingListScreen(
             items(items, key = { it.id }) { item ->
                 LiquidGlassBox(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp, onClick = { onOpenUrl(item.url) }) {
                     Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SiteFavicon(
+                            url = item.url,
+                            title = item.title,
+                            faviconUrl = item.faviconUrl,
+                            size = 28.dp,
+                            cornerRadius = 8.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         IconButton(onClick = { onToggleRead(item.id) }) {
                             Icon(
                                 imageVector = if (item.isRead) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,

@@ -93,6 +93,7 @@ import com.veyra.browser.ui.ActivePanel
 import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.HudPillButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
+import com.veyra.browser.ui.theme.SiteFavicon
 import com.veyra.browser.ui.theme.LiquidGlassRole
 import com.veyra.browser.ui.theme.LocalVeyraPalette
 import kotlinx.coroutines.delay
@@ -625,24 +626,14 @@ fun StartPageScreen(
                                                     .padding(vertical = 8.dp, horizontal = 2.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(40.dp)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(Color.Black.copy(alpha = 0.38f))
-                                                        .border(
-                                                            1.dp,
-                                                            palette.accentPrimary.copy(alpha = 0.45f),
-                                                            RoundedCornerShape(12.dp)
-                                                        ),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = item.title.take(1).uppercase(),
-                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                        color = palette.accentPrimary
-                                                    )
-                                                }
+                                                SiteFavicon(
+                                                    url = item.url,
+                                                    title = item.title,
+                                                    faviconUrl = item.faviconUrl,
+                                                    size = 40.dp,
+                                                    cornerRadius = 12.dp,
+                                                    accentOverride = Color(item.colorHex)
+                                                )
                                                 Spacer(modifier = Modifier.height(6.dp))
                                                 Text(
                                                     text = item.title,
@@ -787,9 +778,17 @@ fun StartPageScreen(
                                                 .background(Color.Black.copy(alpha = 0.28f))
                                                 .border(1.dp, palette.hairline, RoundedCornerShape(12.dp))
                                                 .clickable { onNavigate(bm.url) }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            SiteFavicon(
+                                                url = bm.url,
+                                                title = bm.title,
+                                                faviconUrl = bm.faviconUrl,
+                                                size = 18.dp,
+                                                cornerRadius = 5.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(7.dp))
                                             Text(
                                                 text = bm.title,
                                                 style = MaterialTheme.typography.labelMedium,
@@ -813,9 +812,17 @@ fun StartPageScreen(
                                                 .background(Color.Black.copy(alpha = 0.28f))
                                                 .border(1.dp, palette.hairline, RoundedCornerShape(12.dp))
                                                 .clickable { onNavigate(entry.url) }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            SiteFavicon(
+                                                url = entry.url,
+                                                title = entry.title,
+                                                faviconUrl = entry.faviconUrl,
+                                                size = 18.dp,
+                                                cornerRadius = 5.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(7.dp))
                                             Text(
                                                 text = entry.title,
                                                 style = MaterialTheme.typography.labelMedium,
@@ -848,6 +855,14 @@ fun StartPageScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
+                                            SiteFavicon(
+                                                url = entry.url,
+                                                title = entry.title,
+                                                faviconUrl = entry.faviconUrl,
+                                                size = 28.dp,
+                                                cornerRadius = 8.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
                                             Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                                 Text(
                                                     text = entry.title,

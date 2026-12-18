@@ -59,6 +59,7 @@ import com.veyra.browser.rust.VeyraNative
 import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
+import com.veyra.browser.ui.theme.SiteFavicon
 
 @Composable
 fun TabSwitcherOverlay(
@@ -345,15 +346,16 @@ private fun TabPreviewCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (tab.isPrivate) {
-                    Icon(
-                        Icons.Rounded.VisibilityOff,
-                        contentDescription = "Private",
-                        tint = palette.privateAccent,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                }
+                SiteFavicon(
+                    url = tab.url,
+                    title = tab.title,
+                    faviconUrl = tab.faviconUrl,
+                    isPrivate = tab.isPrivate,
+                    isStartPage = tab.isStartPage,
+                    size = 18.dp,
+                    cornerRadius = 5.dp
+                )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = tab.title.ifBlank { "New Tab" },
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),

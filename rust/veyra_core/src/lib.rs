@@ -336,10 +336,11 @@ mod tests {
         let script_after_disable = core.build_extension_script_for_url("https://example.com");
         assert!(!script_after_disable.contains("invert(0.90)"));
 
-        // Reading List & Quick Notes
+        // Reading List & Quick Notes (with favicon support)
         core.dispatch(BrowserAction::AddToReadingList {
             title: "The Rust Book".into(),
             url: "https://doc.rust-lang.org/book/".into(),
+            favicon_url: Some("https://www.rust-lang.org/static/images/favicon-32x32.png".into()),
             excerpt: "Systems programming".into(),
         });
         core.dispatch(BrowserAction::UpsertQuickNote {
@@ -351,7 +352,37 @@ mod tests {
         });
         let snap3 = core.snapshot();
         assert_eq!(snap3.reading_list.len(), 1);
+        assert_eq!(
+            snap3.reading_list[0].favicon_url.as_deref(),
+            Some("https://www.rust-lang.org/static/images/favicon-32x32.png")
+        );
         assert_eq!(snap3.quick_notes.len(), 1);
+
+        // Command Center customization & custom shortcuts
+        assert!(!snap3.command_actions.is_empty());
+        core.dispatch(BrowserAction::SetCommandCategory {
+            category: "privacy_security".into(),
+        });
+        core.dispatch(BrowserAction::ToggleCommandPinned {
+            id: "site_shield".into(),
+        });
+        core.dispatch(BrowserAction::ToggleCommandVisible {
+            id: "share".into(),
+        });
+        core.dispatch(BrowserAction::AddCustomCommandShortcut {
+            label: "GitHub".into(),
+            category: "browser_tools".into(),
+            action_type: "open_url".into(),
+            payload: "github.com".into(),
+            icon_key: "Link".into(),
+            pinned: true,
+        });
+        let snap4 = core.snapshot();
+        assert_eq!(snap4.last_command_category, "privacy_security");
+        assert!(snap4.command_actions.iter().any(|a| a.id == "site_shield" && a.pinned));
+        assert!(snap4.command_actions.iter().any(|a| a.id == "share" && !a.visible));
+        assert_eq!(snap4.custom_command_shortcuts.len(), 1);
+        assert_eq!(snap4.custom_command_shortcuts[0].payload, "https://github.com");
 
         // QR Code generation
         let qr = qr::generate_qr_matrix("https://github.com/XclassicgRBLX1/Veyra-Browser").unwrap();

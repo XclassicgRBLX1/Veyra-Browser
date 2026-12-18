@@ -69,6 +69,7 @@ import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LiquidGlassRole
 import com.veyra.browser.ui.theme.LocalVeyraPalette
+import com.veyra.browser.ui.theme.SiteFavicon
 
 private val GROUP_PALETTE_COLORS = listOf(
     0xFF4F46E5L, 0xFFEF4444L, 0xFFF59E0BL, 0xFFEAB308L, 0xFF22C55EL,
@@ -84,6 +85,7 @@ fun VerticalTabSidebar(
     tabGroups: List<TabGroup>,
     tabs: List<BrowserTab>,
     activeTabId: String,
+    favicons: Map<String, android.graphics.Bitmap> = emptyMap(),
     onSwitchWorkspace: (String) -> Unit,
     onCreateWorkspace: (name: String, icon: String, color: Long) -> Unit,
     onSelectTab: (String) -> Unit,
@@ -228,10 +230,15 @@ fun VerticalTabSidebar(
                                     .clickable { onSelectTab(pTab.id) },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = (if (pTab.isStartPage) "V" else VeyraNative.formatDisplayHost(pTab.url).take(1)).uppercase(),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isActive) palette.onAccent else palette.textPrimary
+                                SiteFavicon(
+                                    url = pTab.url,
+                                    title = pTab.title,
+                                    faviconUrl = pTab.faviconUrl,
+                                    cachedBitmap = favicons[VeyraNative.extractHost(pTab.url)],
+                                    isPrivate = pTab.isPrivate,
+                                    isStartPage = pTab.isStartPage,
+                                    size = 24.dp,
+                                    cornerRadius = 7.dp
                                 )
                             }
                         }
@@ -563,22 +570,18 @@ private fun SidebarTabRow(
         )
         Spacer(modifier = Modifier.width(5.dp))
         if (tab.isPrivate) {
-            Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = rowFg, modifier = Modifier.size(15.dp))
-            Spacer(modifier = Modifier.width(5.dp))
+            Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = rowFg, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
         } else {
-            Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (isActive) palette.onAccent.copy(alpha = 0.16f) else palette.accentPrimary.copy(alpha = 0.22f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = (if (tab.isStartPage) "V" else VeyraNative.formatDisplayHost(tab.url).take(1)).uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = rowFg
-                )
-            }
+            SiteFavicon(
+                url = tab.url,
+                title = tab.title,
+                faviconUrl = tab.faviconUrl,
+                isPrivate = tab.isPrivate,
+                isStartPage = tab.isStartPage,
+                size = 22.dp,
+                cornerRadius = 6.dp
+            )
             Spacer(modifier = Modifier.width(7.dp))
         }
 

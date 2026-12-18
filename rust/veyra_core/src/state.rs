@@ -1,12 +1,13 @@
 use crate::liquid_glass::ThemeGlassBundle;
 use crate::model::{
     AutofillProfile, BookmarkItem, BrowserExtension, BrowserSettings, BrowserTab, ClosedTabRecord,
-    CustomThemePreset, DevToolsConsoleEntry, DevToolsNetworkEntry, DownloadItem, DownloadStatus,
-    HistoryItem, QuickNote, ReadingListItem, SavedCredential, SearchEngine, ShortcutItem,
-    SitePermission, SplitScreenState, StartupBehavior, TabGroup, ThemeMode, Workspace,
+    CommandActionConfig, CustomCommandShortcut, CustomThemePreset, DevToolsConsoleEntry,
+    DevToolsNetworkEntry, DownloadItem, DownloadStatus, HistoryItem, QuickNote, ReadingListItem,
+    SavedCredential, SearchEngine, ShortcutItem, SitePermission, SplitScreenState, StartupBehavior,
+    TabGroup, ThemeMode, Workspace,
 };
 use crate::palette::{extract_adaptive_palette, AdaptivePalette};
-use crate::storage::{PersistedData, RustStorage, VaultPayload};
+use crate::storage::{default_command_actions, PersistedData, RustStorage, VaultPayload};
 use crate::url_engine::{extract_host, format_display_host, resolve_input_to_url};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -35,6 +36,9 @@ pub struct BrowserSnapshot {
     pub shortcuts: Vec<ShortcutItem>,
     pub closed_tabs: Vec<ClosedTabRecord>,
     pub last_session_urls: Vec<String>,
+    pub last_command_category: String,
+    pub command_actions: Vec<CommandActionConfig>,
+    pub custom_command_shortcuts: Vec<CustomCommandShortcut>,
     pub credentials: Vec<SavedCredential>,
     pub autofill_profile: AutofillProfile,
     pub total_ads_blocked: u64,
@@ -173,6 +177,7 @@ pub enum BrowserAction {
     AddToReadingList {
         title: String,
         url: String,
+        favicon_url: Option<String>,
         excerpt: String,
     },
     ToggleReadingListRead {
@@ -203,6 +208,7 @@ pub enum BrowserAction {
         tab_id: String,
         url: Option<String>,
         title: Option<String>,
+        favicon_url: Option<String>,
         is_start_page: Option<bool>,
         can_go_back: Option<bool>,
         can_go_forward: Option<bool>,
@@ -223,6 +229,7 @@ pub enum BrowserAction {
     RecordVisit {
         title: String,
         url: String,
+        favicon_url: Option<String>,
     },
     RecordBlocked {
         tab_id: String,
@@ -232,6 +239,7 @@ pub enum BrowserAction {
     AddBookmark {
         title: String,
         url: String,
+        favicon_url: Option<String>,
         folder: String,
     },
     DeleteBookmark {
@@ -323,6 +331,33 @@ pub enum BrowserAction {
     },
     ClearConsole,
     ClearNetwork,
+    // Command Center Customization
+    SetCommandCategory {
+        category: String,
+    },
+    ToggleCommandPinned {
+        id: String,
+    },
+    ToggleCommandVisible {
+        id: String,
+    },
+    ReorderCommandAction {
+        from_id: String,
+        to_id: String,
+    },
+    AddCustomCommandShortcut {
+        label: String,
+        category: String,
+        action_type: String,
+        payload: String,
+        icon_key: String,
+        pinned: bool,
+    },
+    DeleteCustomCommandShortcut {
+        id: String,
+    },
+    ResetCommandCenter,
+
     SetSystemDark {
         is_dark: bool,
     },
@@ -507,6 +542,17 @@ impl BrowserCore {
             shortcuts: self.data.shortcuts.clone(),
             closed_tabs: self.data.closed_tabs.clone(),
             last_session_urls: self.data.last_session_urls.clone(),
+            last_command_category: self.data.last_command_category.clone(),
+            command_actions: {
+                let mut acts = self.data.command_actions.clone();
+                acts.sort_by_key(|a| a.sort_order);
+                acts
+            },
+            custom_command_shortcuts: {
+                let mut sc = self.data.custom_command_shortcuts.clone();
+                sc.sort_by_key(|s| s.sort_order);
+                sc
+            },
             credentials: self.vault.credentials.clone(),
             autofill_profile: self.vault.autofill_profile.clone(),
             total_ads_blocked: self.data.total_ads_blocked,
@@ -606,6 +652,7 @@ impl BrowserCore {
                             ClosedTabRecord {
                                 id: removed.id,
                                 title: removed.title,
+                                favicon_url: removed.favicon_url,
                                 url: removed.url,
                                 is_private: false,
                                 closed_at: now_ms(),
@@ -1047,9 +1094,11 @@ impl BrowserCore {
             BrowserAction::AddToReadingList {
                 title,
                 url,
+                favicon_url,
                 excerpt,
             } => {
                 if !url.trim().is_empty() && !self.data.reading_list.iter().any(|r| r.url == url) {
+                    let resolved_fav = favicon_url.or_else(|| infer_favicon_url(&url));
                     self.data.next_id += 1;
                     self.data.reading_list.insert(
                         0,
@@ -1057,6 +1106,7 @@ impl BrowserCore {
                             id: self.data.next_id,
                             title: if title.trim().is_empty() { format_display_host(&url) } else { title },
                             url,
+                            favicon_url: resolved_fav,
                             excerpt,
                             is_read: false,
                             added_at: now_ms(),
@@ -1141,6 +1191,7 @@ impl BrowserCore {
                     } else {
                         tab.url = resolved.clone();
                         tab.title = format_display_host(&resolved);
+                        tab.favicon_url = infer_favicon_url(&resolved);
                         tab.is_loading = true;
                         tab.progress = 10;
                         tab.safe_browsing_threat_url = None;
@@ -1156,6 +1207,7 @@ impl BrowserCore {
                     tab.is_app_mode = false;
                     tab.title = if tab.is_private { "Private Tab".into() } else { "New Tab".into() };
                     tab.url.clear();
+                    tab.favicon_url = None;
                     tab.is_loading = false;
                     tab.progress = 0;
                     tab.is_reader_mode_active = false;
@@ -1168,6 +1220,7 @@ impl BrowserCore {
                 tab_id,
                 url,
                 title,
+                favicon_url,
                 is_start_page,
                 can_go_back,
                 can_go_forward,
@@ -1186,8 +1239,34 @@ impl BrowserCore {
                 translated_language,
             } => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
-                    if let Some(u) = url { tab.url = u; }
+                    if let Some(u) = url {
+                        if tab.url != u && favicon_url.is_none() {
+                            tab.favicon_url = infer_favicon_url(&u);
+                        }
+                        tab.url = u;
+                    }
                     if let Some(ti) = title { tab.title = ti; }
+                    if let Some(fav) = favicon_url.as_ref().filter(|s| !s.trim().is_empty()) {
+                        tab.favicon_url = Some(fav.clone());
+                        let tab_host = extract_host(&tab.url);
+                        if !tab_host.is_empty() {
+                            for h in &mut self.data.history {
+                                if extract_host(&h.url) == tab_host {
+                                    h.favicon_url = Some(fav.clone());
+                                }
+                            }
+                            for bm in &mut self.data.bookmarks {
+                                if extract_host(&bm.url) == tab_host {
+                                    bm.favicon_url = Some(fav.clone());
+                                }
+                            }
+                            for sc in &mut self.data.shortcuts {
+                                if extract_host(&sc.url) == tab_host {
+                                    sc.favicon_url = Some(fav.clone());
+                                }
+                            }
+                        }
+                    }
                     if let Some(sp) = is_start_page { tab.is_start_page = sp; }
                     if let Some(b) = can_go_back { tab.can_go_back = b; }
                     if let Some(f) = can_go_forward { tab.can_go_forward = f; }
@@ -1213,11 +1292,18 @@ impl BrowserCore {
                     if translated_language.is_some() { tab.translated_language = translated_language; }
                 }
             }
-            BrowserAction::RecordVisit { title, url } => {
+            BrowserAction::RecordVisit { title, url, favicon_url } => {
                 if url.starts_with("http") {
                     let now = now_ms();
+                    let tab_fav = self
+                        .tabs
+                        .iter()
+                        .find(|t| t.url == url)
+                        .and_then(|t| t.favicon_url.clone());
+                    let resolved_fav = favicon_url.or(tab_fav).or_else(|| infer_favicon_url(&url));
                     if let Some(existing) = self.data.history.iter_mut().find(|h| h.url == url) {
                         if !title.trim().is_empty() { existing.title = title; }
+                        if resolved_fav.is_some() { existing.favicon_url = resolved_fav; }
                         existing.visit_count += 1;
                         existing.last_visited_at = now;
                     } else {
@@ -1228,6 +1314,7 @@ impl BrowserCore {
                                 id: self.data.next_id,
                                 title: if title.trim().is_empty() { format_display_host(&url) } else { title },
                                 url,
+                                favicon_url: resolved_fav,
                                 visit_count: 1,
                                 last_visited_at: now,
                             },
@@ -1264,6 +1351,7 @@ impl BrowserCore {
                                     id: self.data.next_id,
                                     title: if tab.title.is_empty() { tab.url.clone() } else { tab.title.clone() },
                                     url: tab.url.clone(),
+                                    favicon_url: tab.favicon_url.clone().or_else(|| infer_favicon_url(&tab.url)),
                                     folder: "General".into(),
                                     created_at: now_ms(),
                                 },
@@ -1274,10 +1362,11 @@ impl BrowserCore {
                     }
                 }
             }
-            BrowserAction::AddBookmark { title, url, folder } => {
+            BrowserAction::AddBookmark { title, url, favicon_url, folder } => {
                 if !url.trim().is_empty() {
                     let normalized = if url.contains("://") { url } else { format!("https://{url}") };
                     if !self.data.bookmarks.iter().any(|b| b.url == normalized) {
+                        let resolved_fav = favicon_url.or_else(|| infer_favicon_url(&normalized));
                         self.data.next_id += 1;
                         self.data.bookmarks.insert(
                             0,
@@ -1285,6 +1374,7 @@ impl BrowserCore {
                                 id: self.data.next_id,
                                 title: if title.trim().is_empty() { normalized.clone() } else { title },
                                 url: normalized,
+                                favicon_url: resolved_fav,
                                 folder: if folder.trim().is_empty() { "General".into() } else { folder },
                                 created_at: now_ms(),
                             },
@@ -1350,6 +1440,7 @@ impl BrowserCore {
                 self.data.shortcuts.push(ShortcutItem {
                     id: self.data.next_id,
                     title: if title.trim().is_empty() { format_display_host(&normalized) } else { title },
+                    favicon_url: infer_favicon_url(&normalized),
                     url: normalized,
                     color_hex,
                     sort_order: order,
@@ -1542,6 +1633,99 @@ impl BrowserCore {
             }
             BrowserAction::ClearConsole => self.console_logs.clear(),
             BrowserAction::ClearNetwork => self.network_logs.clear(),
+            // --- Command Center Customization ---
+            BrowserAction::SetCommandCategory { category } => {
+                self.data.last_command_category = category;
+                persist_state = true;
+            }
+            BrowserAction::ToggleCommandPinned { id } => {
+                if let Some(act) = self.data.command_actions.iter_mut().find(|a| a.id == id) {
+                    act.pinned = !act.pinned;
+                    persist_state = true;
+                } else if let Some(sc) = self.data.custom_command_shortcuts.iter_mut().find(|s| s.id == id) {
+                    sc.pinned = !sc.pinned;
+                    persist_state = true;
+                }
+            }
+            BrowserAction::ToggleCommandVisible { id } => {
+                if let Some(act) = self.data.command_actions.iter_mut().find(|a| a.id == id) {
+                    act.visible = !act.visible;
+                    persist_state = true;
+                } else if let Some(sc) = self.data.custom_command_shortcuts.iter_mut().find(|s| s.id == id) {
+                    sc.visible = !sc.visible;
+                    persist_state = true;
+                }
+            }
+            BrowserAction::ReorderCommandAction { from_id, to_id } => {
+                self.data.command_actions.sort_by_key(|a| a.sort_order);
+                if let (Some(from_idx), Some(to_idx)) = (
+                    self.data.command_actions.iter().position(|a| a.id == from_id),
+                    self.data.command_actions.iter().position(|a| a.id == to_id),
+                ) {
+                    let moved = self.data.command_actions.remove(from_idx);
+                    self.data.command_actions.insert(to_idx, moved);
+                    for (idx, a) in self.data.command_actions.iter_mut().enumerate() {
+                        a.sort_order = idx as i32;
+                    }
+                    persist_state = true;
+                } else {
+                    self.data.custom_command_shortcuts.sort_by_key(|s| s.sort_order);
+                    if let (Some(from_idx), Some(to_idx)) = (
+                        self.data.custom_command_shortcuts.iter().position(|s| s.id == from_id),
+                        self.data.custom_command_shortcuts.iter().position(|s| s.id == to_id),
+                    ) {
+                        let moved = self.data.custom_command_shortcuts.remove(from_idx);
+                        self.data.custom_command_shortcuts.insert(to_idx, moved);
+                        for (idx, s) in self.data.custom_command_shortcuts.iter_mut().enumerate() {
+                            s.sort_order = idx as i32;
+                        }
+                        persist_state = true;
+                    }
+                }
+            }
+            BrowserAction::AddCustomCommandShortcut {
+                label,
+                category,
+                action_type,
+                payload,
+                icon_key,
+                pinned,
+            } => {
+                if !label.trim().is_empty() && !payload.trim().is_empty() {
+                    self.data.next_id += 1;
+                    let id = format!("cmd_custom_{}", self.data.next_id);
+                    let order = self.data.custom_command_shortcuts.len() as i32;
+                    let final_payload = if action_type == "open_url" && !payload.contains("://") {
+                        format!("https://{}", payload.trim())
+                    } else {
+                        payload.trim().to_string()
+                    };
+                    self.data.custom_command_shortcuts.push(CustomCommandShortcut {
+                        id,
+                        label: label.trim().to_string(),
+                        category: if category.trim().is_empty() { "browser_tools".into() } else { category },
+                        action_type,
+                        payload: final_payload,
+                        icon_key: if icon_key.trim().is_empty() { "Link".into() } else { icon_key },
+                        visible: true,
+                        pinned,
+                        sort_order: order,
+                    });
+                    self.toast = Some("Custom shortcut added".into());
+                    persist_state = true;
+                }
+            }
+            BrowserAction::DeleteCustomCommandShortcut { id } => {
+                self.data.custom_command_shortcuts.retain(|s| s.id != id);
+                persist_state = true;
+            }
+            BrowserAction::ResetCommandCenter => {
+                self.data.command_actions = default_command_actions();
+                self.data.last_command_category = "all".into();
+                self.toast = Some("Command Center reset to defaults".into());
+                persist_state = true;
+            }
+
             BrowserAction::SetSystemDark { is_dark } => {
                 self.system_is_dark = is_dark;
             }
@@ -1655,6 +1839,7 @@ impl BrowserCore {
                     BookmarkItem {
                         id: self.data.next_id,
                         title: if title.is_empty() { url.clone() } else { title },
+                        favicon_url: infer_favicon_url(&url),
                         url,
                         folder: "Imported".into(),
                         created_at: now_ms(),
@@ -1744,9 +1929,11 @@ fn new_url_tab(
     is_app_mode: bool,
     zoom: i32,
 ) -> BrowserTab {
+    let fav = if is_private { None } else { infer_favicon_url(&url) };
     BrowserTab {
         id,
         title: format_display_host(&url),
+        favicon_url: fav,
         url,
         workspace_id,
         group_id,
@@ -1759,6 +1946,15 @@ fn new_url_tab(
         last_accessed_at: now_ms(),
         ..BrowserTab::default()
     }
+}
+
+pub fn infer_favicon_url(raw_url: &str) -> Option<String> {
+    let host = extract_host(raw_url);
+    if host.is_empty() || !raw_url.starts_with("http") {
+        return None;
+    }
+    let scheme = if raw_url.starts_with("http://") { "http" } else { "https" };
+    Some(format!("{scheme}://{host}/favicon.ico"))
 }
 
 fn now_ms() -> u64 {

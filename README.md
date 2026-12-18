@@ -1,12 +1,12 @@
 # VEYRA Browser
 
-> **Beyond Browsing.** — A Rust-first, Liquid Glass Android web browser (`v2.1.0`) combining Rust state/security/theme/QR/extension engines with Android WebView rendering and Jetpack Compose.
+> **Beyond Browsing.** — A Rust-first, Liquid Glass Android web browser (`v2.2.0`) combining Rust state/security/theme/QR/command-center engines with Android WebView rendering and Jetpack Compose.
 
 ## Rust-First Architecture
 
-VEYRA places core browser logic, state transitions, persistence, security checks, visual glass computation, extension script selection, and QR matrix generation inside the native Rust crate [`rust/veyra_core`](rust/veyra_core):
+VEYRA places core browser logic, state transitions, persistence, security checks, Command Center customization, visual glass computation, extension script selection, and QR matrix generation inside the native Rust crate [`rust/veyra_core`](rust/veyra_core):
 
-- **`state.rs`** (`BrowserCore`, `BrowserAction`, `BrowserSnapshot`): Owns workspaces, tab lifecycle, vertical tab ordering, tab groups, split-screen state (`focused_pane`, `split_ratio`), bookmarks, history, download queue metadata, permissions, shortcuts, closed-tab restore, session restore, credentials, autofill, reading list, quick notes, and DevTools logs.
+- **`state.rs`** (`BrowserCore`, `BrowserAction`, `BrowserSnapshot`): Owns workspaces, tab lifecycle, vertical tab ordering, tab groups, split-screen state (`focused_pane`, `split_ratio`), customizable Command Center actions & user shortcuts (`last_command_category`, `command_actions`, `custom_command_shortcuts`), bookmarks, history, favicons, download queue metadata, permissions, shortcuts, closed-tab restore, session restore, credentials, autofill, reading list, quick notes, and DevTools logs.
 - **`model.rs`**: Strongly typed domain models including `Workspace`, `TabGroup`, `SplitScreenState`, `BrowserExtension`, `CustomThemePreset`, `ReadingListItem`, `QuickNote`, `DownloadItem`, `BrowserSettings`, and `BrowserTab`.
 - **`storage.rs`**: Atomic JSON persistence for browser state + `aes-gcm` + `sha2` local credential encryption + interrupted-download recovery.
 - **`extensions.rs`**: Built-in extension registry (`Dark Reader`, `uBlock Origin Lite`, `AdGuard Social`, `Focus Font`, `Video Speed Boost`, `Code Copy Pro`), host-pattern matcher, and WebView CSS/JS injector compiler.
@@ -23,7 +23,10 @@ As required by VEYRA's Rust-first architecture, non-Rust platform components are
 2. **Website Rendering Engine (`android.webkit.WebView` + `androidx.webkit`)**: Renders live websites using Android's system Chromium WebView with LRU pool hibernation (`max_live_webviews`), fixed Desktop Mode (`Sec-CH-UA-Mobile: ?0`, Windows UA, viewport `width=1280`), and Rust-compiled extension JS/CSS injection.
 3. **Android Platform APIs (`VeyraDownloadManager`, `MainActivity`, `WeatherRepository`, `Coil`)**: Handles coroutine HTTP/Range chunked downloads with Pause/Resume queue concurrency, `MediaStore` export to `Downloads/VEYRA`, Android `PictureInPictureParams`, pinned Web App shortcuts (`ShortcutManagerCompat`), system file pickers, and Open-Meteo weather HTTP fetches.
 
-## Key Features (`v2.1.0`)
+## Key Features (`v2.2.0`)
+
+- **Crystal Liquid Glass Command Center**: Draggable sheet (collapsed & expanded states that never cover navigation controls) with live search, 7 horizontally scrollable category chips (`All`, `Page Actions`, `Browser Tools`, `Library`, `Privacy & Security`, `Appearance`, `Tab Management`), remembered category, pinned quick actions with drag-and-drop reordering, full action visibility/order customization, and custom URL/JS/Search shortcuts.
+- **Website Favicon Support & Smart Fallbacks**: Live WebView favicon capture (`onReceivedIcon` + `<link rel="icon">` DOM extraction) synced across tabs, omnibox, bookmarks, history, shortcuts, and reading list — with deterministic Crystal Monogram + category glyph badges for sites without favicons.
 
 - **Vertical Tab Sidebar**: Collapsible left drawer with Workspaces selector, pinned tab strip, collapsible Tab Groups with 9-color palette picker, and long-press drag-and-drop tab reordering.
 - **Split-Screen Browsing**: Simultaneous dual WebView panes (side-by-side in landscape, stacked in portrait) with a draggable split divider, pane focus border, and one-tap pane swap.

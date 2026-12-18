@@ -44,6 +44,7 @@ interface WebViewCallbacks {
         tabId: String,
         url: String? = null,
         title: String? = null,
+        faviconUrl: String? = null,
         isLoading: Boolean? = null,
         progress: Int? = null,
         canGoBack: Boolean? = null,
@@ -52,6 +53,7 @@ interface WebViewCallbacks {
         safeBrowsingThreatUrl: String? = null,
         blockedPopupUrl: String? = null
     )
+    fun onFaviconBitmapReceived(tabId: String, url: String, bitmap: Bitmap)
     fun onPageVisited(title: String, url: String)
     fun onBlockedResource(tabId: String, category: Int)
     fun onNetworkLog(url: String, method: String, resourceType: String, blocked: Boolean)
@@ -480,6 +482,16 @@ class VeyraWebViewPool(
                     callbacks.onPageStateChanged(tabId, isReaderAvailable = readable)
                 }
 
+                // Extract crisp <link rel="icon"> or apple-touch-icon from the live DOM
+                wv.evaluateJavascript(FAVICON_EXTRACT_JS) { rawIcon ->
+                    val iconUrl = rawIcon?.trim()?.removeSurrounding("\"")?.takeIf {
+                        it.startsWith("http://") || it.startsWith("https://")
+                    }
+                    if (!iconUrl.isNullOrBlank()) {
+                        callbacks.onPageStateChanged(tabId, faviconUrl = iconUrl)
+                    }
+                }
+
                 captureThumbnail(tabId, wv)
             }
 
@@ -535,6 +547,13 @@ class VeyraWebViewPool(
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 if (!title.isNullOrBlank()) {
                     callbacks.onPageStateChanged(tabId, title = title)
+                }
+            }
+
+            override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+                if (icon != null && !icon.isRecycled) {
+                    val pageUrl = tabCurrentUrls[tabId] ?: view?.url ?: ""
+                    callbacks.onFaviconBitmapReceived(tabId, pageUrl, icon)
                 }
             }
 
@@ -716,6 +735,27 @@ class VeyraWebViewPool(
                     }
                     return JSON.stringify({ cookies: document.cookie || '', localStorage: ls, sessionStorageCount: sessionStorage.length }, null, 2);
                 } catch (e) { return JSON.stringify({ error: String(e) }); }
+            })();
+        """
+
+        const val FAVICON_EXTRACT_JS = """
+            (function() {
+                try {
+                    var links = Array.prototype.slice.call(document.querySelectorAll("link[rel]"));
+                    var best = '';
+                    var priority = ['apple-touch-icon', 'icon', 'shortcut icon', 'mask-icon'];
+                    for (var p = 0; p < priority.length; p++) {
+                        for (var i = 0; i < links.length; i++) {
+                            var rel = (links[i].getAttribute('rel') || '').toLowerCase();
+                            if (rel.indexOf(priority[p]) !== -1 && links[i].href) {
+                                best = links[i].href;
+                                break;
+                            }
+                        }
+                        if (best) break;
+                    }
+                    return best || (location.origin + '/favicon.ico');
+                } catch (e) { return ''; }
             })();
         """
 

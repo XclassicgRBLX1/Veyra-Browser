@@ -1,6 +1,6 @@
 [package]
 name = "veyra_core"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 description = "Rust-first core engine for VEYRA Browser: workspaces, tab groups, split-screen, extensions, download queue, theme studio, reading list, quick notes, QR generator, AES-256-GCM vault, and Liquid Glass"
 

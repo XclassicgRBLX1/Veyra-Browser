@@ -521,6 +521,7 @@ pub struct ReadingListItem {
     pub id: u64,
     pub title: String,
     pub url: String,
+    pub favicon_url: Option<String>,
     pub excerpt: String,
     pub is_read: bool,
     pub added_at: u64,
@@ -532,6 +533,7 @@ impl Default for ReadingListItem {
             id: 0,
             title: String::new(),
             url: String::new(),
+            favicon_url: None,
             excerpt: String::new(),
             is_read: false,
             added_at: 0,
@@ -565,10 +567,69 @@ impl Default for QuickNote {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct CommandActionConfig {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub category: String,
+    pub icon_key: String,
+    pub visible: bool,
+    pub pinned: bool,
+    pub sort_order: i32,
+}
+
+impl Default for CommandActionConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            title: String::new(),
+            subtitle: String::new(),
+            category: "page_actions".into(),
+            icon_key: "Bolt".into(),
+            visible: true,
+            pinned: false,
+            sort_order: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomCommandShortcut {
+    pub id: String,
+    pub label: String,
+    pub category: String,
+    pub action_type: String,
+    pub payload: String,
+    pub icon_key: String,
+    pub visible: bool,
+    pub pinned: bool,
+    pub sort_order: i32,
+}
+
+impl Default for CustomCommandShortcut {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            category: "browser_tools".into(),
+            action_type: "open_url".into(),
+            payload: String::new(),
+            icon_key: "Link".into(),
+            visible: true,
+            pinned: true,
+            sort_order: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrowserTab {
     pub id: String,
     pub title: String,
     pub url: String,
+    pub favicon_url: Option<String>,
     pub workspace_id: String,
     pub group_id: Option<String>,
     pub is_pinned: bool,
@@ -599,6 +660,7 @@ impl Default for BrowserTab {
             id: String::new(),
             title: "New Tab".into(),
             url: String::new(),
+            favicon_url: None,
             workspace_id: "ws_personal".into(),
             group_id: None,
             is_pinned: false,
@@ -625,29 +687,35 @@ impl Default for BrowserTab {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ClosedTabRecord {
     pub id: String,
     pub title: String,
     pub url: String,
+    pub favicon_url: Option<String>,
     pub is_private: bool,
     pub closed_at: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BookmarkItem {
     pub id: u64,
     pub title: String,
     pub url: String,
+    pub favicon_url: Option<String>,
     pub folder: String,
     pub created_at: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HistoryItem {
     pub id: u64,
     pub title: String,
     pub url: String,
+    pub favicon_url: Option<String>,
     pub visit_count: u32,
     pub last_visited_at: u64,
 }
@@ -743,11 +811,13 @@ impl Default for SitePermission {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShortcutItem {
     pub id: u64,
     pub title: String,
     pub url: String,
+    pub favicon_url: Option<String>,
     pub color_hex: u64,
     pub sort_order: i32,
 }

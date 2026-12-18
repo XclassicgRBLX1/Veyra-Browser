@@ -1,8 +1,8 @@
 use crate::extensions::built_in_extensions;
 use crate::model::{
     AutofillProfile, BookmarkItem, BrowserExtension, BrowserSettings, ClosedTabRecord,
-    CustomThemePreset, DownloadItem, HistoryItem, QuickNote, ReadingListItem, SavedCredential,
-    ShortcutItem, SitePermission, TabGroup, Workspace,
+    CommandActionConfig, CustomCommandShortcut, CustomThemePreset, DownloadItem, HistoryItem,
+    QuickNote, ReadingListItem, SavedCredential, ShortcutItem, SitePermission, TabGroup, Workspace,
 };
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -30,6 +30,9 @@ pub struct PersistedData {
     pub closed_tabs: Vec<ClosedTabRecord>,
     pub session_urls: Vec<String>,
     pub last_session_urls: Vec<String>,
+    pub last_command_category: String,
+    pub command_actions: Vec<CommandActionConfig>,
+    pub custom_command_shortcuts: Vec<CustomCommandShortcut>,
     pub total_ads_blocked: u64,
     pub total_trackers_blocked: u64,
     pub next_id: u64,
@@ -136,6 +139,28 @@ fn ensure_defaults(data: &mut PersistedData) {
     }
     if data.shortcuts.is_empty() {
         data.shortcuts = default_shortcuts();
+    }
+    if data.last_command_category.is_empty() {
+        data.last_command_category = "all".into();
+    }
+    if data.command_actions.is_empty() {
+        data.command_actions = default_command_actions();
+    } else {
+        let mut next_order = data
+            .command_actions
+            .iter()
+            .map(|a| a.sort_order)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        for def in default_command_actions() {
+            if !data.command_actions.iter().any(|a| a.id == def.id) {
+                let mut added = def;
+                added.sort_order = next_order;
+                next_order += 1;
+                data.command_actions.push(added);
+            }
+        }
     }
     if data.next_id < 100 {
         data.next_id = 100;
@@ -257,14 +282,72 @@ fn default_theme_presets() -> Vec<CustomThemePreset> {
     ]
 }
 
+pub fn default_command_actions() -> Vec<CommandActionConfig> {
+    let specs = [
+        // 1. Page Actions
+        ("find_in_page", "Find in Page", "Search text on page", "page_actions", "Search", false),
+        ("reader_mode", "Reader Mode", "Clean distraction-free view", "page_actions", "AutoStories", true),
+        ("translate", "Translate Page", "Instant language translation", "page_actions", "Translate", false),
+        ("desktop_site", "Desktop Site", "Full 1280px desktop layout", "page_actions", "DesktopWindows", true),
+        ("fullscreen", "Fullscreen", "Immersive viewport mode", "page_actions", "Fullscreen", false),
+        ("pip_mode", "PiP Window", "Floating Picture-in-Picture", "page_actions", "PictureInPictureAlt", false),
+        ("share", "Share Page", "Send URL or link", "page_actions", "Share", false),
+        // 2. Browser Tools
+        ("extensions", "Extensions", "Manage CSS & JS add-ons", "browser_tools", "Extension", true),
+        ("quick_notes", "Quick Notes", "Capture page-linked notes", "browser_tools", "EditNote", false),
+        ("qr_code", "QR Code", "Generate offline URL QR", "browser_tools", "QrCode2", false),
+        ("app_mode", "App Mode", "Minimal app window chrome", "browser_tools", "Apps", false),
+        ("install_app", "Install App", "Pin site to home screen", "browser_tools", "AddToHomeScreen", false),
+        ("dev_tools", "Web DevTools", "DOM, Console & Network", "browser_tools", "Code", false),
+        // 3. Library
+        ("toggle_bookmark", "Bookmark Page", "Save or remove current site", "library", "BookmarkBorder", true),
+        ("bookmarks", "Bookmarks", "Saved pages & folders", "library", "Bookmark", false),
+        ("save_reading_list", "Save for Later", "Queue into Reading List", "library", "Bookmarks", false),
+        ("reading_list", "Reading List", "Offline saved articles", "library", "MenuBook", false),
+        ("history", "History", "Recent visited websites", "library", "History", false),
+        ("downloads", "Downloads", "Queue, pause & resume files", "library", "Download", true),
+        // 4. Privacy & Security
+        ("new_private_tab", "Private Tab", "Incognito no-history tab", "privacy_security", "VisibilityOff", true),
+        ("site_shield", "Site Shield", "Trackers, ads & permissions", "privacy_security", "Shield", false),
+        ("passwords", "Passwords", "AES-256-GCM vault & logins", "privacy_security", "Key", false),
+        ("settings", "Settings", "Privacy, engine & backups", "privacy_security", "Settings", false),
+        // 5. Appearance
+        ("theme_studio", "Theme Studio", "Palettes, glass & toolbars", "appearance", "Palette", true),
+        ("backgrounds", "Backgrounds", "Wallpapers, videos & blur", "appearance", "Wallpaper", false),
+        ("dark_reader_toggle", "Dark Reader", "Toggle night CSS filter", "appearance", "DarkMode", false),
+        // 6. Tab Management
+        ("new_tab", "New Tab", "Open fresh start page", "tab_management", "Add", true),
+        ("duplicate_tab", "Duplicate Tab", "Clone active tab URL", "tab_management", "ContentCopy", false),
+        ("split_screen", "Split Screen", "Dual side-by-side browsing", "tab_management", "Splitscreen", true),
+        ("vertical_sidebar", "Vertical Tabs", "Groups, workspaces & drag", "tab_management", "ViewSidebar", false),
+        ("tab_switcher", "Tab Grid", "Visual open & closed tabs", "tab_management", "GridView", false),
+        ("sleep_tab", "Sleep Tab", "Suspend WebView to save RAM", "tab_management", "Bedtime", false),
+    ];
+
+    specs
+        .into_iter()
+        .enumerate()
+        .map(|(i, (id, title, subtitle, category, icon_key, pinned))| CommandActionConfig {
+            id: id.into(),
+            title: title.into(),
+            subtitle: subtitle.into(),
+            category: category.into(),
+            icon_key: icon_key.into(),
+            visible: true,
+            pinned,
+            sort_order: i as i32,
+        })
+        .collect()
+}
+
 fn default_shortcuts() -> Vec<ShortcutItem> {
     vec![
-        ShortcutItem { id: 1, title: "Wikipedia".into(), url: "https://www.wikipedia.org".into(), color_hex: 0xFF818CF8, sort_order: 0 },
-        ShortcutItem { id: 2, title: "GitHub".into(), url: "https://github.com".into(), color_hex: 0xFFD95BFF, sort_order: 1 },
-        ShortcutItem { id: 3, title: "YouTube".into(), url: "https://m.youtube.com".into(), color_hex: 0xFFFF4D6D, sort_order: 2 },
-        ShortcutItem { id: 4, title: "DuckDuckGo".into(), url: "https://duckduckgo.com".into(), color_hex: 0xFFFF9F43, sort_order: 3 },
-        ShortcutItem { id: 5, title: "Hacker News".into(), url: "https://news.ycombinator.com".into(), color_hex: 0xFFFF7849, sort_order: 4 },
-        ShortcutItem { id: 6, title: "MDN Web".into(), url: "https://developer.mozilla.org".into(), color_hex: 0xFF38E4FF, sort_order: 5 },
+        ShortcutItem { id: 1, title: "Wikipedia".into(), url: "https://www.wikipedia.org".into(), favicon_url: Some("https://www.wikipedia.org/static/favicon/wikipedia.ico".into()), color_hex: 0xFF818CF8, sort_order: 0 },
+        ShortcutItem { id: 2, title: "GitHub".into(), url: "https://github.com".into(), favicon_url: Some("https://github.githubassets.com/favicons/favicon.png".into()), color_hex: 0xFFD95BFF, sort_order: 1 },
+        ShortcutItem { id: 3, title: "YouTube".into(), url: "https://m.youtube.com".into(), favicon_url: Some("https://www.youtube.com/s/desktop/f506bd45/img/favicon_144.png".into()), color_hex: 0xFFFF4D6D, sort_order: 2 },
+        ShortcutItem { id: 4, title: "DuckDuckGo".into(), url: "https://duckduckgo.com".into(), favicon_url: Some("https://duckduckgo.com/favicon.ico".into()), color_hex: 0xFFFF9F43, sort_order: 3 },
+        ShortcutItem { id: 5, title: "Hacker News".into(), url: "https://news.ycombinator.com".into(), favicon_url: Some("https://news.ycombinator.com/favicon.ico".into()), color_hex: 0xFFFF7849, sort_order: 4 },
+        ShortcutItem { id: 6, title: "MDN Web".into(), url: "https://developer.mozilla.org".into(), favicon_url: Some("https://developer.mozilla.org/favicon-48x48.png".into()), color_hex: 0xFF38E4FF, sort_order: 5 },
     ]
 }
 
@@ -276,6 +359,9 @@ fn default_persisted_data() -> PersistedData {
         extensions: built_in_extensions(),
         custom_themes: default_theme_presets(),
         shortcuts: default_shortcuts(),
+        last_command_category: "all".into(),
+        command_actions: default_command_actions(),
+        custom_command_shortcuts: Vec::new(),
         next_id: 100,
         ..PersistedData::default()
     };

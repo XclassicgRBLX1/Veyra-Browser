@@ -32,9 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.veyra.browser.data.local.SitePermissionEntity
-import com.veyra.browser.data.model.PermissionPolicy
-import com.veyra.browser.engine.UrlAndSearchUtils
+import com.veyra.browser.rust.PermissionPolicy
+import com.veyra.browser.rust.SitePermission
+import com.veyra.browser.rust.VeyraNative
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
 
@@ -42,14 +42,14 @@ import com.veyra.browser.ui.theme.LocalVeyraPalette
 fun SiteShieldSheet(
     url: String,
     blockedCountOnTab: Int,
-    permission: SitePermissionEntity,
-    onUpdatePermission: (SitePermissionEntity) -> Unit,
+    permission: SitePermission,
+    onUpdatePermission: (SitePermission) -> Unit,
     onResetSite: () -> Unit,
     onClose: () -> Unit
 ) {
     val palette = LocalVeyraPalette.current
-    val host = UrlAndSearchUtils.extractHost(url).ifBlank { permission.origin }
-    val isHttps = UrlAndSearchUtils.isSecureUrl(url)
+    val host = VeyraNative.extractHost(url).ifBlank { permission.origin }
+    val isHttps = url.startsWith("https://", ignoreCase = true)
 
     Box(
         modifier = Modifier

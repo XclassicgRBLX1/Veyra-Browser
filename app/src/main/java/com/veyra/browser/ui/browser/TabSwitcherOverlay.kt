@@ -52,10 +52,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.veyra.browser.data.model.BrowserTab
-import com.veyra.browser.data.model.ClosedTabRecord
-import com.veyra.browser.data.model.TabLayoutStyle
-import com.veyra.browser.engine.UrlAndSearchUtils
+import com.veyra.browser.rust.BrowserTab
+import com.veyra.browser.rust.ClosedTabRecord
+import com.veyra.browser.rust.TabLayoutStyle
+import com.veyra.browser.rust.VeyraNative
 import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
@@ -179,7 +179,7 @@ fun TabSwitcherOverlay(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = closed.title.ifBlank { UrlAndSearchUtils.formatDisplayHost(closed.url) },
+                                        text = closed.title.ifBlank { VeyraNative.formatDisplayHost(closed.url) },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = palette.textPrimary,
                                         maxLines = 1,
@@ -412,7 +412,7 @@ private fun TabPreviewCard(
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = if (tab.isStartPage) "VEYRA" else UrlAndSearchUtils.formatDisplayHost(tab.url),
+                            text = if (tab.isStartPage) "VEYRA" else VeyraNative.formatDisplayHost(tab.url),
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.textPrimary,
                             maxLines = 1,

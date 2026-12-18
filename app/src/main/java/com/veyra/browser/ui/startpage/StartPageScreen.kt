@@ -76,17 +76,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.veyra.browser.R
-import com.veyra.browser.data.local.BookmarkEntity
-import com.veyra.browser.data.local.HistoryEntity
-import com.veyra.browser.data.local.ShortcutEntity
-import com.veyra.browser.data.model.BrowserSettings
-import com.veyra.browser.data.model.SearchEngine
-import com.veyra.browser.data.model.WeatherData
-import com.veyra.browser.engine.UrlAndSearchUtils
+import com.veyra.browser.rust.BookmarkItem
+import com.veyra.browser.rust.BrowserSettings
+import com.veyra.browser.rust.HistoryItem
+import com.veyra.browser.rust.SearchEngine
+import com.veyra.browser.rust.ShortcutItem
+import com.veyra.browser.rust.VeyraNative
+import com.veyra.browser.rust.WeatherData
 import com.veyra.browser.ui.ActivePanel
 import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.HudPillButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
+import com.veyra.browser.ui.theme.LiquidGlassRole
 import com.veyra.browser.ui.theme.LocalVeyraPalette
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -98,14 +99,14 @@ import java.util.Locale
 fun StartPageScreen(
     settings: BrowserSettings,
     isPrivate: Boolean,
-    shortcuts: List<ShortcutEntity>,
-    frequentlyVisited: List<HistoryEntity>,
-    recentlyVisited: List<HistoryEntity>,
-    bookmarks: List<BookmarkEntity>,
+    shortcuts: List<ShortcutItem>,
+    frequentlyVisited: List<HistoryItem>,
+    recentlyVisited: List<HistoryItem>,
+    bookmarks: List<BookmarkItem>,
     weather: WeatherData?,
     totalBlocked: Pair<Long, Long>,
     suggestions: List<String>,
-    historySuggestions: List<HistoryEntity>,
+    historySuggestions: List<HistoryItem>,
     focusSearchTrigger: Int,
     onSearchFocused: () -> Unit,
     onQueryChanged: (String) -> Unit,
@@ -113,7 +114,7 @@ fun StartPageScreen(
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onRefreshWeather: (String) -> Unit,
     onAddShortcut: (title: String, url: String, colorHex: Long) -> Unit,
-    onDeleteShortcut: (ShortcutEntity) -> Unit,
+    onDeleteShortcut: (ShortcutItem) -> Unit,
     onOpenPanel: (ActivePanel) -> Unit,
     onOpenPrivateTab: () -> Unit,
     modifier: Modifier = Modifier
@@ -127,7 +128,7 @@ fun StartPageScreen(
     var engineMenuExpanded by remember { mutableStateOf(false) }
     var showAddShortcutDialog by remember { mutableStateOf(false) }
     var showWeatherCityDialog by remember { mutableStateOf(false) }
-    var shortcutToDelete by remember { mutableStateOf<ShortcutEntity?>(null) }
+    var shortcutToDelete by remember { mutableStateOf<ShortcutItem?>(null) }
 
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -322,6 +323,7 @@ fun StartPageScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     LiquidGlassBox(
                         modifier = Modifier.fillMaxWidth(),
+                        role = LiquidGlassRole.FOCUS_PLATTER,
                         cornerRadius = 24.dp,
                         elevated = searchFocused,
                         accentGlow = searchFocused
@@ -532,7 +534,7 @@ fun StartPageScreen(
                                 Text("Hold to edit", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
                             }
 
-                            val rows = (shortcuts.map { it as ShortcutEntity? } + listOf(null)).chunked(4)
+                            val rows = (shortcuts.map { it as ShortcutItem? } + listOf(null)).chunked(4)
                             rows.forEach { rowItems ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -763,7 +765,7 @@ fun StartPageScreen(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    text = UrlAndSearchUtils.formatDisplayHost(entry.url),
+                                                    text = VeyraNative.formatDisplayHost(entry.url),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = palette.textMuted,
                                                     maxLines = 1,

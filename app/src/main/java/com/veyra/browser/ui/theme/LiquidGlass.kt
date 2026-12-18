@@ -1,6 +1,7 @@
 package com.veyra.browser.ui.theme
 
 import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -42,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,50 +53,149 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.veyra.browser.data.model.AnimatedBgPreset
+import com.veyra.browser.rust.AnimatedBgPreset
+import com.veyra.browser.rust.GlassRenderSpec
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+// AGSL Shader inspired by Stapxs/liquid-glass-rs physical glass refraction & chromatic rim dispersion
+private const val LIQUID_GLASS_AGSL = """
+    uniform float2 uSize;
+    uniform float uCornerRadius;
+    uniform float uRefract;
+    uniform float uDispersion;
+    uniform half4 uTint;
+    uniform half4 uRimColor;
+
+    float sdRoundedBox(float2 p, float2 b, float r) {
+        float2 q = abs(p) - b + r;
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    }
+
+    half4 main(float2 fragCoord) {
+        float2 halfSize = max(uSize * 0.5, float2(1.0));
+        float2 p = fragCoord - halfSize;
+        float r = min(uCornerRadius, min(halfSize.x, halfSize.y));
+        float d = sdRoundedBox(p, halfSize, r);
+
+        if (d > 0.0) {
+            return half4(0.0);
+        }
+
+        // Edge refraction falloff (stronger near glass bezel, calm in interior for legible text)
+        float edgeDist = clamp(-d / max(r * 0.85, 10.0), 0.0, 1.0);
+        float bezel = pow(1.0 - edgeDist, 2.2);
+
+        // Directional studio specular highlight (top-left light source)
+        float2 normP = p / halfSize;
+        float specular = clamp((-normP.x * 0.55 - normP.y * 0.85) * 0.5 + 0.5, 0.0, 1.0);
+        float rimGlow = bezel * (0.28 + 0.72 * specular) * (0.45 + 0.55 * uRefract);
+
+        // Subtle chromatic dispersion tint along curved edges
+        half3 dispersionShift = half3(
+            uDispersion * 0.14 * bezel * (1.0 - normP.x),
+            uDispersion * 0.08 * bezel,
+            uDispersion * 0.16 * bezel * (1.0 + normP.x)
+        );
+
+        half3 baseRgb = uTint.rgb + dispersionShift + uRimColor.rgb * rimGlow * 0.55;
+        half outAlpha = clamp(uTint.a + rimGlow * 0.16, 0.0, 0.98);
+        return half4(baseRgb * outAlpha, outAlpha);
+    }
+"""
+
+enum class LiquidGlassRole {
+    DOCK, WIDGET, FOCUS_PLATTER, CONTROL, POPOVER
+}
+
 fun Modifier.liquidGlass(
-    cornerRadius: Dp = 18.dp,
+    role: LiquidGlassRole = LiquidGlassRole.WIDGET,
+    cornerRadius: Dp? = null,
     elevated: Boolean = false,
     accentGlow: Boolean = false
 ): Modifier = composed {
     val palette = LocalVeyraPalette.current
-    val shape: Shape = RoundedCornerShape(cornerRadius)
-    val baseFill = if (elevated) palette.glassElevated else palette.glassSurface
+    val spec: GlassRenderSpec = when (role) {
+        LiquidGlassRole.DOCK -> palette.glassBundle.dock
+        LiquidGlassRole.WIDGET -> palette.glassBundle.widget
+        LiquidGlassRole.FOCUS_PLATTER -> palette.glassBundle.focusPlatter
+        LiquidGlassRole.CONTROL -> palette.glassBundle.control
+        LiquidGlassRole.POPOVER -> palette.glassBundle.popover
+    }
+    val effectiveSpec = if (accentGlow && role == LiquidGlassRole.WIDGET) palette.glassBundle.focusPlatter else spec
+    val radius = cornerRadius ?: effectiveSpec.cornerRadiusDp.dp
+    val shape: Shape = RoundedCornerShape(radius)
+
+    val fillColor = Color(effectiveSpec.fillArgb)
+    val topRim = Color(effectiveSpec.topRimArgb)
+    val bottomRim = Color(effectiveSpec.bottomRimArgb)
+    val innerSheen = Color(effectiveSpec.innerSheenArgb)
+
+    val density = LocalDensity.current
+    val radiusPx = with(density) { radius.toPx() }
+    var boxSize = remember { IntSize.Zero }
+
+    val shaderModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && palette.glassBlurEnabled) {
+        val shader = remember { runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull() }
+        if (shader != null) {
+            Modifier
+                .onSizeChanged { boxSize = it }
+                .drawBehind {
+                    if (size.width > 1f && size.height > 1f) {
+                        shader.setFloatUniform("uSize", size.width, size.height)
+                        shader.setFloatUniform("uCornerRadius", radiusPx)
+                        shader.setFloatUniform("uRefract", effectiveSpec.refractionStrength)
+                        shader.setFloatUniform("uDispersion", effectiveSpec.chromaticDispersion)
+                        shader.setFloatUniform(
+                            "uTint",
+                            fillColor.red,
+                            fillColor.green,
+                            fillColor.blue,
+                            fillColor.alpha
+                        )
+                        shader.setFloatUniform(
+                            "uRimColor",
+                            topRim.red,
+                            topRim.green,
+                            topRim.blue,
+                            topRim.alpha
+                        )
+                        drawRect(brush = androidx.compose.ui.graphics.ShaderBrush(shader))
+                    }
+                }
+        } else {
+            Modifier.background(fillColor)
+        }
+    } else {
+        Modifier.background(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    fillColor.copy(alpha = (fillColor.alpha + (if (elevated) 0.08f else 0.02f)).coerceAtMost(0.96f)),
+                    fillColor
+                )
+            )
+        )
+    }
 
     val borderBrush = Brush.linearGradient(
         colors = listOf(
-            if (accentGlow) palette.accentPrimary.copy(alpha = 0.72f) else palette.glassSpecularTop,
-            palette.glassSpecularBottom
+            if (accentGlow) palette.accentPrimary.copy(alpha = 0.78f) else topRim,
+            innerSheen,
+            bottomRim
         )
     )
 
     this
         .clip(shape)
-        .background(baseFill)
+        .then(shaderModifier)
         .border(width = 1.dp, brush = borderBrush, shape = shape)
-}
-
-fun Modifier.solidSurface(
-    cornerRadius: Dp = 18.dp,
-    highlighted: Boolean = false
-): Modifier = composed {
-    val palette = LocalVeyraPalette.current
-    val shape = RoundedCornerShape(cornerRadius)
-    this
-        .clip(shape)
-        .background(palette.surfaceSolid)
-        .border(
-            width = 1.dp,
-            color = if (highlighted) palette.accentPrimary.copy(alpha = 0.7f) else palette.hairline,
-            shape = shape
-        )
 }
 
 fun Modifier.backdropBlur(blurDp: Float): Modifier {
@@ -115,7 +216,8 @@ fun Modifier.backdropBlur(blurDp: Float): Modifier {
 @Composable
 fun LiquidGlassBox(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 18.dp,
+    role: LiquidGlassRole = LiquidGlassRole.WIDGET,
+    cornerRadius: Dp? = null,
     elevated: Boolean = false,
     accentGlow: Boolean = false,
     onClick: (() -> Unit)? = null,
@@ -150,6 +252,7 @@ fun LiquidGlassBox(
         modifier = modifier
             .then(clickModifier)
             .liquidGlass(
+                role = role,
                 cornerRadius = cornerRadius,
                 elevated = elevated,
                 accentGlow = accentGlow
@@ -158,10 +261,6 @@ fun LiquidGlassBox(
     )
 }
 
-/**
- * High-contrast solid adaptive CTA pill button (Cryogenic-inspired),
- * automatically colored from the active background with guaranteed readable ink.
- */
 @Composable
 fun AdaptivePrimaryButton(
     label: String,
@@ -217,9 +316,6 @@ fun AdaptivePrimaryButton(
     }
 }
 
-/**
- * Tactile dark frosted pill with a circular icon anchor, matching Image 1's nav pills.
- */
 @Composable
 fun HudPillButton(
     label: String,
@@ -295,10 +391,7 @@ fun LiquidLoadingBar(
                 .height(2.5.dp)
                 .background(
                     brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            palette.accentSecondary,
-                            palette.accentPrimary
-                        )
+                        colors = listOf(palette.accentSecondary, palette.accentPrimary)
                     )
                 )
         )

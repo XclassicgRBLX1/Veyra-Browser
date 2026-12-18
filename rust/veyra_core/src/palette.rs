@@ -7,6 +7,41 @@
 /// [3] panelTintArgb       — dark translucent glass panel tint harmonized with the background
 /// [4] rimBorderArgb       — crisp 1dp border tint matching the background hue
 
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct AdaptivePalette {
+    pub primary_accent_argb: u32,
+    pub secondary_accent_argb: u32,
+    pub on_accent_ink_argb: u32,
+    pub panel_tint_argb: u32,
+    pub rim_border_argb: u32,
+}
+
+impl AdaptivePalette {
+    pub fn from_array(arr: [i32; 5]) -> Self {
+        Self {
+            primary_accent_argb: arr[0] as u32,
+            secondary_accent_argb: arr[1] as u32,
+            on_accent_ink_argb: arr[2] as u32,
+            panel_tint_argb: arr[3] as u32,
+            rim_border_argb: arr[4] as u32,
+        }
+    }
+
+    pub fn from_manual(primary: u32, secondary: u32, is_dark: bool) -> Self {
+        let lum = relative_luminance(primary as i32);
+        let on_accent = if lum > 0.34 { 0xFF0B_110B } else { 0xFFF7_F9FC };
+        let panel = if is_dark { 0xB80E_1216 } else { 0xCCF4_F7FB };
+        let rim = (0x55 << 24) | (primary & 0x00FF_FFFF);
+        Self {
+            primary_accent_argb: primary,
+            secondary_accent_argb: secondary,
+            on_accent_ink_argb: on_accent,
+            panel_tint_argb: panel,
+            rim_border_argb: rim,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Hsl {
     h: f32, // 0..360

@@ -1,7 +1,7 @@
 package com.veyra.browser.engine
 
-import com.veyra.browser.data.model.ReaderArticle
-import com.veyra.browser.data.model.ReaderBlock
+import com.veyra.browser.rust.ReaderArticle
+import com.veyra.browser.rust.ReaderBlock
 import org.json.JSONObject
 
 object ReaderModeExtractor {

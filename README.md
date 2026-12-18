@@ -2,70 +2,60 @@
 
 > **Beyond Browsing.**
 
-**VEYRA Browser** is a modern, high-performance **Android web browser (APK)** powered by a native **Rust (`veyra_core`) JNI engine**, a real **Chromium Android System WebView** renderer, and an adaptive **Liquid Glass** UI (`DESIGN.md` + `antislop` compliant).
+**VEYRA Browser** is a **Rust-first Android web browser (APK)** built around a native **Rust (`veyra_core`)** core engine and a thin Android platform/WebView shell, featuring an **AGSL Liquid Glass** visual system (`DESIGN.md` + `antislop` compliant) inspired by [`Stapxs/liquid-glass-rs`](https://github.com/Stapxs/liquid-glass-rs).
 
 ---
 
-## Core & Advanced Features
+## Rust-First Architecture
 
-### 1. Core Browser Capabilities
-- **Real Chromium Rendering Engine:** Powered by `android.webkit.WebView` & `androidx.webkit` with isolated per-tab `WebView` instances, hardware acceleration, and pull-to-refresh.
-- **Smart Omnibox & Configurable Search Engines:** Instant URL vs. search query resolution, HTTPS-First upgrades, live search & history autocomplete, plus DuckDuckGo, Google, Brave Search, Startpage, Ecosia, Bing, and **Custom Search Engines** (`%s` template).
-- **Navigation & Tab Management:** Back, forward, reload/stop, home, multi-tab grid & stack switcher with live WebView thumbnails, duplicate tab, private/ephemeral browsing mode, **Recently Closed Tabs** tray, and automatic inactive tab hibernation.
-- **Bookmarks, History & Downloads:** Room-backed bookmarks with folders + **HTML Import/Export**, grouped searchable history with selective/timed clearing, and a real `DownloadManager`-backed **Downloads Manager** with dangerous extension warnings (`.apk`, `.exe`, `.sh`, etc.) and file opening via `FileProvider`.
-- **Full-Screen & Hardware Keyboard Shortcuts:** Immersive fullscreen browsing + HTML5 fullscreen video + full keyboard shortcut support (`Ctrl+T`, `Ctrl+Shift+N`, `Ctrl+W`, `Ctrl+Shift+T`, `Ctrl+L`, `Ctrl+R`/`F5`, `Ctrl+D`, `Ctrl+H`, `Ctrl+J`, `Ctrl+F`, `Ctrl++`/`-`/`0`, `Ctrl+Shift+I`, `F11`, `Alt+Left`/`Right`).
-
-### 2. Liquid Glass Design & Customizable Start Page
-- **Liquid Glass UI System:** Multi-layered translucent glass surfaces with specular rim gradients, dynamic Android 12+ (`RenderEffect`) backdrop blur, spring-physics micro-interactions, Dark/Light/System themes, and 6 accent presets.
-- **Customizable Start Page:** VEYRA branding, Date & Time widget, live **Open-Meteo Weather widget**, customizable website shortcuts, auto-computed **Frequently Visited** & **Recently Visited** sites, Bookmarks strip, and live Privacy Shield stats.
-- **Background Studio:** Animated liquid shader presets (*Liquid Aurora*, *Nebula Mesh*, *Prism Waves*, *Obsidian Flow*, *Cyber Ripple*), built-in Wallpaper Gallery, Gradient Studio, Custom Image Upload, Looping Video Backgrounds, real-time Blur/Opacity/Dimming sliders, Live Preview, and Reset-to-Default.
-
-### 3. Security, Privacy & Pro Tools
-- **Built-in Ad & Tracker Blocker:** Network-level request interception (`shouldInterceptRequest`) + cosmetic element hiding + per-site shield exceptions.
-- **Safe Browsing & Pop-up Blocker:** Chromium Safe Browsing + URL threat/homograph heuristics + pop-up blocker with one-tap "Allow once".
-- **AES-256 Encrypted Password Vault & Autofill:** Android Keystore-backed `EncryptedSharedPreferences` storing site logins and autofill profiles, with live DOM form capture and one-tap autofill pills.
-- **Reader Mode & Page Translation:** Real DOM readability extraction with Serif/Sans, font sizing, and Dark/Sepia/Light themes; live in-page DOM translation across 14 languages with instant Restore Original.
-- **VEYRA DevTools:** Live Console log capture + interactive JS REPL, DOM summary & HTML preview, live Network request monitor (showing blocked vs. allowed requests), and Cookies/`localStorage` inspector.
-
----
-
-## Architecture
+All core browser logic, state management, persistence, security, and glass material computation reside in **`rust/veyra_core`** (cross-compiled to `libveyra_core.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`):
 
 ```
-rust/veyra_core/                 # Native Rust JNI Core (arm64-v8a, armeabi-v7a, x86_64, x86)
-└── src/
-    ├── lib.rs                   # JNI exports + unit tests
-    ├── url_engine.rs            # URL normalization, HTTPS-First & search query resolver
-    ├── blocker.rs               # Network Ad & Tracker classifier
-    ├── security.rs              # Safe Browsing & dangerous extension scanner
-    └── palette.rs               # Adaptive Background Color Extractor (matches buttons to wallpaper)
-
-app/src/main/java/com/veyra/browser/
-├── rust/VeyraNative.kt          # JNI bridge + background pixel sampler
-├── MainActivity.kt              # Edge-to-edge host, Activity WebView context & shortcuts
-├── VeyraApplication.kt          # Dependency container
-├── data/                        # Room DB, DataStore Settings, AES-256 Keystore CredentialVault
-├── engine/                      # WebViewPool (thread-safe), ReaderMode, PageTranslator, DevTools, Downloads
-└── ui/                          # Adaptive Liquid Glass Theme, Start Page, Tab Switcher, Settings
+rust/veyra_core/src/
+├── state.rs         # BrowserCore state machine: tabs, LRU low-RAM hibernation, closed tabs, bookmarks (+ HTML import/export), history, downloads, permissions, shortcuts, settings, DevTools ring buffers
+├── storage.rs       # Atomic JSON state persistence + AES-256-GCM encrypted password & autofill vault (aes-gcm + getrandom)
+├── model.rs         # Canonical Rust data models serialized cleanly across JNI
+├── url_engine.rs    # Omnibox URL/query resolver, HTTPS-First upgrades, host/origin parser
+├── blocker.rs       # Native Ad & Tracker network request classifier
+├── security.rs      # Safe Browsing URL threat & dangerous download extension guard
+├── palette.rs       # Adaptive Background Color Extractor (matches buttons & HUD to active wallpaper)
+├── liquid_glass.rs  # Ported Stapxs/liquid-glass-rs material system (GlassMaterialVariant, GlassOptions, scrim_state, subdued_state, GlassViewManager -> GlassRenderSpec)
+└── lib.rs           # JNI exports + Rust unit test suite
 ```
+
+### Transparent Documentation of Non-Rust Dependencies
+Because Android requires JVM/Platform APIs to host system `WebView`s, Activities, Intents, and `DownloadManager`, a thin Kotlin layer bridges Rust to Android:
+1. **Kotlin + Jetpack Compose (`app/src/main/java/com/veyra/browser/`):**
+   - `MainActivity.kt`: Android `ComponentActivity` lifecycle, `onTrimMemory` low-RAM hook, hardware keyboard shortcuts, Intent handling (`ACTION_VIEW`, `WEB_SEARCH`), and edge-to-edge window insets.
+   - `rust/VeyraNative.kt`: JNI bindings + lightweight `kotlinx.serialization` DTOs mirroring `rust/veyra_core`.
+   - `engine/VeyraWebViewPool.kt`, `AutofillBridge.kt`, `ReaderModeExtractor.kt`, `PageTranslator.kt`, `VeyraDownloadManager.kt`: Android `WebView` (`androidx.webkit`) Chromium engine wrappers, JS DOM hooks, and Android `DownloadManager` + `FileProvider` integration.
+   - `ui/`: Thin, stateless Compose UI shell (`BrowserScreen`, `StartPageScreen`, `TabSwitcherOverlay`, `ReaderModeOverlay`, `Settings`, `BackgroundCustomizer`, `DevTools`, `SiteShield`, `Collections`) + Android 13+ AGSL `RuntimeShader` Liquid Glass renderer (`LiquidGlass.kt`).
+2. **Android / Gradle Libraries:** `androidx.webkit`, `androidx.swiperefreshlayout`, Jetpack Compose / Material3, `kotlinx-serialization-json`, `kotlinx-coroutines-android`, and `coil-compose` (for custom user wallpaper decoding). Room, KSP, DataStore, and Tink were completely removed in favor of Rust-native storage and Rust `aes-gcm` encryption.
 
 ---
 
-## Installation Instructions
+## Key Features
+- **Chromium WebView Rendering:** Real multi-tab browsing, private/ephemeral tabs, duplicate tab, recently closed tabs, pull-to-refresh, zoom (`50%–200%`), desktop mode, fullscreen + HTML5 video fullscreen, and automatic LRU tab hibernation + `onTrimMemory` eviction for limited-RAM phones.
+- **Improved Liquid Glass (AGSL + `liquid-glass-rs` model):** Material variants (`Dock`, `Widgets`, `FocusPlatter`, `Control`, `CartouchePopover`), scrim/subdued states, chromatic edge dispersion shader (Android 13+) with fallback blur (Android 12), and **Rust-extracted adaptive buttons** that automatically harmonize with the user's background.
+- **Start Page & Background Studio:** Clock/date, live Open-Meteo weather, customizable shortcuts, frequently & recently visited sites, bookmarks strip, animated shaders, wallpaper gallery, gradients, custom image uploads, looping video backgrounds, and blur/opacity/dimming controls.
+- **Privacy, Vault & Pro Tools:** Network + cosmetic Ad & Tracker Shield, Pop-up blocker, Safe Browsing warnings, Rust AES-256-GCM encrypted Password Vault & Autofill, Reader Mode, 14-language Page Translation, and VEYRA DevTools (Console REPL, DOM inspector, Network log, Storage/Cookies).
 
-### Option 1: Download Prebuilt APK from GitHub Actions
-1. Open the **Actions** tab on [github.com/XclassicgRBLX1/Veyra-Browser](https://github.com/XclassicgRBLX1/Veyra-Browser).
-2. Select the latest successful **VEYRA Browser Android CI & Release** workflow run.
-3. Under **Artifacts**, download **`VEYRA-Browser-release-apk`** (or **`VEYRA-Browser-debug-apk`**).
-4. Extract the `.apk` file on your Android device (Android 8.0 / API 26 or newer) and tap to install (allow *Install unknown apps* if prompted).
+---
 
-### Option 2: Build Locally from Source
-Requirements: **JDK 17**, **Android SDK (Platform 35, Build-Tools 35.0.0)**, **Gradle 8.11+**.
+## Installation & Building
 
+### Option 1: GitHub Actions APKs
+Download `VEYRA-Browser-release-apk` or `VEYRA-Browser-debug-apk` from the latest workflow run or [Releases](https://github.com/XclassicgRBLX1/Veyra-Browser/releases) and install on Android 8.0+ (API 26+).
+
+### Option 2: Build Locally (Rust + NDK + Gradle)
 ```bash
-git clone https://github.com/XclassicgRBLX1/Veyra-Browser.git
-cd Veyra-Browser
-gradle testDebugUnitTest
-gradle assembleDebug
-# Output: app/build/outputs/apk/debug/app-debug.apk
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+cargo install cargo-ndk
+
+cd rust/veyra_core
+cargo test
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 -o ../../app/src/main/jniLibs build --release
+
+cd ../..
+gradle testDebugUnitTest assembleDebug assembleRelease
 ```

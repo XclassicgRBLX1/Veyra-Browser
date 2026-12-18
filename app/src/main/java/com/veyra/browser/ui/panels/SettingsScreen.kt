@@ -43,26 +43,26 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.veyra.browser.data.local.SitePermissionEntity
-import com.veyra.browser.data.model.AccentPreset
-import com.veyra.browser.data.model.AddressBarPosition
-import com.veyra.browser.data.model.BrowserSettings
-import com.veyra.browser.data.model.SearchEngine
-import com.veyra.browser.data.model.StartupBehavior
-import com.veyra.browser.data.model.TabLayoutStyle
-import com.veyra.browser.data.model.ThemeMode
+import com.veyra.browser.rust.AccentPreset
+import com.veyra.browser.rust.AddressBarPosition
+import com.veyra.browser.rust.BrowserSettings
+import com.veyra.browser.rust.SitePermission
+import com.veyra.browser.rust.StartupBehavior
+import com.veyra.browser.rust.TabLayoutStyle
+import com.veyra.browser.rust.ThemeMode
 import com.veyra.browser.ui.ActivePanel
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
-import java.util.UUID
 
 @Composable
 fun SettingsScreen(
     settings: BrowserSettings,
-    sitePermissions: List<SitePermissionEntity>,
+    sitePermissions: List<SitePermission>,
     onUpdateSettings: ((BrowserSettings) -> BrowserSettings) -> Unit,
+    onAddCustomSearchEngine: (name: String, template: String) -> Unit,
+    onDeleteCustomSearchEngine: (id: String) -> Unit,
     onOpenPanel: (ActivePanel) -> Unit,
-    onDeleteSitePermission: (SitePermissionEntity) -> Unit,
+    onDeleteSitePermission: (SitePermission) -> Unit,
     onClearData: (history: Boolean, cookies: Boolean, cache: Boolean, downloads: Boolean) -> Unit,
     onResetSettings: () -> Unit,
     onClose: () -> Unit
@@ -138,7 +138,14 @@ fun SettingsScreen(
                         range = 0.35f..1f
                     ) { v -> onUpdateSettings { it.copy(glassIntensity = v) } }
 
-                    SettingSwitch("Dynamic Glass Blur (Android 12+)", settings.glassBlurEnabled) {
+                    SliderControl(
+                        label = "Liquid Glass Refraction (AGSL)",
+                        valueText = "${(settings.glassRefractionStrength * 100).toInt()}%",
+                        value = settings.glassRefractionStrength,
+                        range = 0f..1f
+                    ) { v -> onUpdateSettings { it.copy(glassRefractionStrength = v) } }
+
+                    SettingSwitch("Dynamic Glass Shader & Blur", settings.glassBlurEnabled) {
                         onUpdateSettings { s -> s.copy(glassBlurEnabled = it) }
                     }
 
@@ -218,13 +225,7 @@ fun SettingsScreen(
                                 Text(engine.searchUrlTemplate, style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
                             }
                             if (engine.isCustom) {
-                                IconButton(onClick = {
-                                    onUpdateSettings { s ->
-                                        val remaining = s.customSearchEngines.filterNot { it.id == engine.id }
-                                        val nextSel = if (s.selectedSearchEngineId == engine.id) "duckduckgo" else s.selectedSearchEngineId
-                                        s.copy(customSearchEngines = remaining, selectedSearchEngineId = nextSel)
-                                    }
-                                }) {
+                                IconButton(onClick = { onDeleteCustomSearchEngine(engine.id) }) {
                                     Icon(Icons.Rounded.Delete, contentDescription = "Delete engine", tint = palette.danger)
                                 }
                             } else if (selected) {
@@ -446,19 +447,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (name.isNotBlank() && template.startsWith("http")) {
-                        val custom = SearchEngine(
-                            id = "custom_${UUID.randomUUID()}",
-                            name = name.trim(),
-                            searchUrlTemplate = template.trim(),
-                            badge = name.trim().take(2).uppercase(),
-                            isCustom = true
-                        )
-                        onUpdateSettings { s ->
-                            s.copy(
-                                customSearchEngines = s.customSearchEngines + custom,
-                                selectedSearchEngineId = custom.id
-                            )
-                        }
+                        onAddCustomSearchEngine(name.trim(), template.trim())
                         showAddEngineDialog = false
                     }
                 }) { Text("Save") }

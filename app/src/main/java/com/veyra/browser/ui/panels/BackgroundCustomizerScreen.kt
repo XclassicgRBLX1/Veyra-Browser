@@ -45,11 +45,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.veyra.browser.R
-import com.veyra.browser.data.model.AnimatedBgPreset
-import com.veyra.browser.data.model.BackgroundConfig
-import com.veyra.browser.data.model.BackgroundType
-import com.veyra.browser.data.model.GalleryWallpaper
-import com.veyra.browser.data.model.GradientPreset
+import com.veyra.browser.rust.AnimatedBgPreset
+import com.veyra.browser.rust.BackgroundConfig
+import com.veyra.browser.rust.BackgroundType
+import com.veyra.browser.rust.GalleryWallpaper
+import com.veyra.browser.rust.GradientPreset
 import com.veyra.browser.ui.startpage.StartPageBackground
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette

@@ -21,9 +21,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.veyra.browser.R
-import com.veyra.browser.data.model.BackgroundConfig
-import com.veyra.browser.data.model.BackgroundType
-import com.veyra.browser.data.model.GalleryWallpaper
+import com.veyra.browser.rust.BackgroundConfig
+import com.veyra.browser.rust.BackgroundType
+import com.veyra.browser.rust.GalleryWallpaper
 import com.veyra.browser.ui.theme.LiquidAuroraCanvas
 import com.veyra.browser.ui.theme.LocalVeyraPalette
 import com.veyra.browser.ui.theme.backdropBlur

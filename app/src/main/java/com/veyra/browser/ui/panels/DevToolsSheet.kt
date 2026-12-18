@@ -46,10 +46,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.veyra.browser.data.model.DevToolsConsoleEntry
-import com.veyra.browser.data.model.DevToolsDomSummary
-import com.veyra.browser.data.model.DevToolsNetworkEntry
-import com.veyra.browser.engine.DevToolsBridge
+import com.veyra.browser.engine.VeyraWebViewPool
+import com.veyra.browser.rust.DevToolsConsoleEntry
+import com.veyra.browser.rust.DevToolsDomSummary
+import com.veyra.browser.rust.DevToolsNetworkEntry
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
 
@@ -78,11 +78,11 @@ fun DevToolsSheet(
     var storageDump by remember { mutableStateOf("") }
 
     fun refreshDomAndStorage() {
-        webView?.evaluateJavascript(DevToolsBridge.INSPECT_DOM_JS) { raw ->
-            domSummary = DevToolsBridge.parseDomSummary(raw)
+        webView?.evaluateJavascript(VeyraWebViewPool.INSPECT_DOM_JS) { raw ->
+            domSummary = VeyraWebViewPool.parseDomSummary(raw)
         }
-        webView?.evaluateJavascript(DevToolsBridge.INSPECT_STORAGE_JS) { raw ->
-            storageDump = DevToolsBridge.unquoteJsString(raw)
+        webView?.evaluateJavascript(VeyraWebViewPool.INSPECT_STORAGE_JS) { raw ->
+            storageDump = VeyraWebViewPool.unquoteJsString(raw)
         }
     }
 

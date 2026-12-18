@@ -14,9 +14,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.veyra.browser.data.model.BrowserSettings
-import com.veyra.browser.data.model.ThemeMode
-import com.veyra.browser.rust.AdaptivePaletteColors
+import com.veyra.browser.rust.AdaptivePalette
+import com.veyra.browser.rust.BrowserSettings
+import com.veyra.browser.rust.ThemeGlassBundle
+import com.veyra.browser.rust.ThemeMode
 
 @Immutable
 data class VeyraPalette(
@@ -39,7 +40,9 @@ data class VeyraPalette(
     val warning: Color,
     val privateAccent: Color,
     val glassIntensity: Float,
-    val reducedMotion: Boolean
+    val glassBlurEnabled: Boolean,
+    val reducedMotion: Boolean,
+    val glassBundle: ThemeGlassBundle
 )
 
 val LocalVeyraPalette = staticCompositionLocalOf {
@@ -62,71 +65,30 @@ val LocalVeyraPalette = staticCompositionLocalOf {
         success = Color(0xFF34E89E),
         warning = Color(0xFFFFB84D),
         privateAccent = Color(0xFFA77BFF),
-        glassIntensity = 0.82f,
-        reducedMotion = false
+        glassIntensity = 0.84f,
+        glassBlurEnabled = true,
+        reducedMotion = false,
+        glassBundle = ThemeGlassBundle()
     )
 }
 
 private val VeyraTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        letterSpacing = (-0.6).sp
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        letterSpacing = (-0.3).sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        letterSpacing = (-0.2).sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 21.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
-        lineHeight = 19.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        letterSpacing = 0.2.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 10.5.sp,
-        letterSpacing = 0.3.sp
-    )
+    displaySmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = (-0.6).sp),
+    headlineMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, letterSpacing = (-0.3).sp),
+    titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, letterSpacing = (-0.2).sp),
+    titleMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+    bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 21.sp),
+    bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal, fontSize = 13.5.sp, lineHeight = 19.sp),
+    labelMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 12.sp, letterSpacing = 0.2.sp),
+    labelSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 10.5.sp, letterSpacing = 0.3.sp)
 )
-
-private fun contrastInkFor(color: Color): Color {
-    val lum = 0.2126f * color.red + 0.7152f * color.green + 0.0722f * color.blue
-    return if (lum > 0.44f) Color(0xFF0B110B) else Color(0xFFF7F9FC)
-}
 
 @Composable
 fun VeyraTheme(
     settings: BrowserSettings,
+    adaptivePalette: AdaptivePalette,
+    glassBundle: ThemeGlassBundle,
     isPrivateMode: Boolean = false,
-    adaptivePalette: AdaptivePaletteColors? = null,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -136,28 +98,11 @@ fun VeyraTheme(
         ThemeMode.SYSTEM -> systemDark
     }
 
-    val useAdaptive = settings.autoMatchBackgroundButtons && adaptivePalette != null && !isPrivateMode
-
-    val accent1 = when {
-        isPrivateMode -> Color(0xFFB37CFF)
-        useAdaptive -> Color(adaptivePalette!!.primaryAccentArgb)
-        else -> Color(settings.accentPreset.primaryHex)
-    }
-    val accent2 = when {
-        isPrivateMode -> Color(0xFF6B5BFF)
-        useAdaptive -> Color(adaptivePalette!!.secondaryAccentArgb)
-        else -> Color(settings.accentPreset.secondaryHex)
-    }
-    val onAccent = when {
-        useAdaptive -> Color(adaptivePalette!!.onAccentInkArgb)
-        else -> contrastInkFor(accent1)
-    }
-
-    val intensity = if (settings.highContrastGlass) 0.96f else settings.glassIntensity.coerceIn(0.45f, 1f)
+    val accent1 = Color(adaptivePalette.primaryAccentArgb)
+    val accent2 = Color(adaptivePalette.secondaryAccentArgb)
+    val onAccent = Color(adaptivePalette.onAccentInkArgb)
 
     val palette = if (useDark) {
-        val basePanel = if (useAdaptive) Color(adaptivePalette!!.panelTintArgb) else Color(0xFF0F1318)
-        val rim = if (useAdaptive) Color(adaptivePalette!!.rimBorderArgb) else Color.White.copy(alpha = 0.24f)
         VeyraPalette(
             isDark = true,
             accentPrimary = accent1,
@@ -165,10 +110,10 @@ fun VeyraTheme(
             onAccent = onAccent,
             backgroundBase = if (isPrivateMode) Color(0xFF080610) else Color(0xFF080B0F),
             surfaceSolid = Color(0xFF10141B),
-            glassSurface = basePanel.copy(alpha = (0.58f + 0.26f * intensity).coerceAtMost(0.90f)),
-            glassElevated = Color(0xFF12161E).copy(alpha = (0.82f + 0.14f * intensity).coerceAtMost(0.97f)),
-            glassSpecularTop = rim.copy(alpha = if (settings.highContrastGlass) 0.55f else 0.36f),
-            glassSpecularBottom = Color.White.copy(alpha = 0.10f),
+            glassSurface = Color(glassBundle.widget.fillArgb),
+            glassElevated = Color(glassBundle.dock.fillArgb),
+            glassSpecularTop = Color(glassBundle.widget.topRimArgb),
+            glassSpecularBottom = Color(glassBundle.widget.bottomRimArgb),
             hairline = Color.White.copy(alpha = 0.11f),
             textPrimary = Color(0xFFF5F8F6),
             textSecondary = Color(0xFFB3BEB8),
@@ -177,8 +122,10 @@ fun VeyraTheme(
             success = Color(0xFF34E89E),
             warning = Color(0xFFFFB84D),
             privateAccent = Color(0xFFB37CFF),
-            glassIntensity = intensity,
-            reducedMotion = settings.reducedMotion
+            glassIntensity = settings.glassIntensity,
+            glassBlurEnabled = settings.glassBlurEnabled,
+            reducedMotion = settings.reducedMotion,
+            glassBundle = glassBundle
         )
     } else {
         VeyraPalette(
@@ -188,10 +135,10 @@ fun VeyraTheme(
             onAccent = onAccent,
             backgroundBase = Color(0xFFEEF2F7),
             surfaceSolid = Color(0xFFF7F9FC),
-            glassSurface = Color.White.copy(alpha = (0.64f + 0.26f * intensity).coerceAtMost(0.94f)),
-            glassElevated = Color.White.copy(alpha = (0.88f + 0.10f * intensity).coerceAtMost(0.98f)),
-            glassSpecularTop = Color.White.copy(alpha = 0.92f),
-            glassSpecularBottom = accent1.copy(alpha = 0.24f),
+            glassSurface = Color(glassBundle.widget.fillArgb),
+            glassElevated = Color(glassBundle.dock.fillArgb),
+            glassSpecularTop = Color(glassBundle.widget.topRimArgb),
+            glassSpecularBottom = Color(glassBundle.widget.bottomRimArgb),
             hairline = Color.Black.copy(alpha = 0.08f),
             textPrimary = Color(0xFF10151C),
             textSecondary = Color(0xFF424E5B),
@@ -200,8 +147,10 @@ fun VeyraTheme(
             success = Color(0xFF059669),
             warning = Color(0xFFD97706),
             privateAccent = Color(0xFF7C3AED),
-            glassIntensity = intensity,
-            reducedMotion = settings.reducedMotion
+            glassIntensity = settings.glassIntensity,
+            glassBlurEnabled = settings.glassBlurEnabled,
+            reducedMotion = settings.reducedMotion,
+            glassBundle = glassBundle
         )
     }
 

@@ -1,6 +1,7 @@
 package com.veyra.browser
 
 import android.app.SearchManager
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
@@ -40,20 +41,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         vm.webViewPool.attachActivity(this)
 
-        vm.onLaunchFilePicker = { intent ->
-            filePickerLauncher.launch(intent)
-        }
-
+        vm.onLaunchFilePicker = { intent -> filePickerLauncher.launch(intent) }
         handleIncomingIntent(intent)
 
         setContent {
-            val settings by vm.settings.collectAsState()
-            val tabs by vm.tabs.collectAsState()
-            val activeTabId by vm.activeTabId.collectAsState()
+            val snap by vm.snapshot.collectAsState()
             val isFullscreen by vm.isFullscreen.collectAsState()
             val customVideo by vm.customVideoView.collectAsState()
-            val adaptivePalette by vm.adaptivePalette.collectAsState()
-            val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
 
             LaunchedEffect(isFullscreen, customVideo) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -67,14 +61,12 @@ class MainActivity : ComponentActivity() {
             }
 
             VeyraTheme(
-                settings = settings,
-                isPrivateMode = activeTab.isPrivate,
-                adaptivePalette = adaptivePalette
+                settings = snap.settings,
+                adaptivePalette = snap.adaptivePalette,
+                glassBundle = snap.glassBundle,
+                isPrivateMode = snap.activeTab.isPrivate
             ) {
-                BrowserScreen(
-                    vm = vm,
-                    focusAddressTrigger = focusAddressTrigger
-                )
+                BrowserScreen(vm = vm, focusAddressTrigger = focusAddressTrigger)
             }
         }
     }
@@ -90,6 +82,13 @@ class MainActivity : ComponentActivity() {
         vm.onAppBackgroundedOrExiting()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            vm.onTrimMemoryLevel()
+        }
+    }
+
     override fun onDestroy() {
         vm.webViewPool.detachActivity(applicationContext)
         super.onDestroy()
@@ -100,15 +99,11 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             Intent.ACTION_VIEW -> {
                 val url = intent.dataString
-                if (!url.isNullOrBlank()) {
-                    vm.createNewTab(url = url, isPrivate = false, inBackground = false)
-                }
+                if (!url.isNullOrBlank()) vm.createNewTab(url = url, isPrivate = false, inBackground = false)
             }
             Intent.ACTION_WEB_SEARCH -> {
                 val query = intent.getStringExtra(SearchManager.QUERY)
-                if (!query.isNullOrBlank()) {
-                    vm.createNewTab(url = query, isPrivate = false, inBackground = false)
-                }
+                if (!query.isNullOrBlank()) vm.createNewTab(url = query, isPrivate = false, inBackground = false)
             }
         }
     }
@@ -119,74 +114,26 @@ class MainActivity : ComponentActivity() {
         val alt = event.isAltPressed
 
         when {
-            ctrl && shift && keyCode == KeyEvent.KEYCODE_N -> {
-                vm.createNewTab(isPrivate = true)
-                return true
-            }
+            ctrl && shift && keyCode == KeyEvent.KEYCODE_N -> { vm.createNewTab(isPrivate = true); return true }
             ctrl && shift && keyCode == KeyEvent.KEYCODE_T -> {
-                vm.closedTabs.value.firstOrNull()?.let { vm.restoreClosedTab(it) }
+                vm.snapshot.value.closedTabs.firstOrNull()?.let { vm.restoreClosedTab(it.id) }
                 return true
             }
-            ctrl && shift && keyCode == KeyEvent.KEYCODE_I -> {
-                vm.setActivePanel(ActivePanel.DEV_TOOLS)
-                return true
-            }
-            ctrl && keyCode == KeyEvent.KEYCODE_T -> {
-                vm.createNewTab(isPrivate = false)
-                return true
-            }
-            ctrl && keyCode == KeyEvent.KEYCODE_W -> {
-                vm.closeTab(vm.activeTabId.value)
-                return true
-            }
-            ctrl && keyCode == KeyEvent.KEYCODE_L -> {
-                focusAddressTrigger++
-                return true
-            }
-            (ctrl && keyCode == KeyEvent.KEYCODE_R) || keyCode == KeyEvent.KEYCODE_F5 -> {
-                vm.reloadOrStop()
-                return true
-            }
-            ctrl && keyCode == KeyEvent.KEYCODE_D -> {
-                vm.toggleBookmarkActive()
-                return true
-            }
-            ctrl && keyCode == KeyEvent.KEYCODE_H -> {
-                vm.setActivePanel(ActivePanel.HISTORY)
-                return true
-            }
-            ctrl && keyCode == KeyEvent.KEYCODE_J -> {
-                vm.setActivePanel(ActivePanel.DOWNLOADS)
-                return true
-            }
-            ctrl && keyCode == KeyEvent.KEYCODE_F -> {
-                vm.setFindActive(true)
-                return true
-            }
-            ctrl && (keyCode == KeyEvent.KEYCODE_EQUALS || keyCode == KeyEvent.KEYCODE_PLUS) -> {
-                vm.adjustZoom(10)
-                return true
-            }
-            ctrl && keyCode == KeyEvent.KEYCODE_MINUS -> {
-                vm.adjustZoom(-10)
-                return true
-            }
-            ctrl && keyCode == KeyEvent.KEYCODE_0 -> {
-                vm.adjustZoom(0, reset = true)
-                return true
-            }
-            keyCode == KeyEvent.KEYCODE_F11 -> {
-                vm.toggleFullscreen()
-                return true
-            }
-            alt && keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> {
-                vm.goBack()
-                return true
-            }
-            alt && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                vm.goForward()
-                return true
-            }
+            ctrl && shift && keyCode == KeyEvent.KEYCODE_I -> { vm.setActivePanel(ActivePanel.DEV_TOOLS); return true }
+            ctrl && keyCode == KeyEvent.KEYCODE_T -> { vm.createNewTab(isPrivate = false); return true }
+            ctrl && keyCode == KeyEvent.KEYCODE_W -> { vm.closeTab(vm.snapshot.value.activeTabId); return true }
+            ctrl && keyCode == KeyEvent.KEYCODE_L -> { focusAddressTrigger++; return true }
+            (ctrl && keyCode == KeyEvent.KEYCODE_R) || keyCode == KeyEvent.KEYCODE_F5 -> { vm.reloadOrStop(); return true }
+            ctrl && keyCode == KeyEvent.KEYCODE_D -> { vm.toggleBookmarkActive(); return true }
+            ctrl && keyCode == KeyEvent.KEYCODE_H -> { vm.setActivePanel(ActivePanel.HISTORY); return true }
+            ctrl && keyCode == KeyEvent.KEYCODE_J -> { vm.setActivePanel(ActivePanel.DOWNLOADS); return true }
+            ctrl && keyCode == KeyEvent.KEYCODE_F -> { vm.setFindActive(true); return true }
+            ctrl && (keyCode == KeyEvent.KEYCODE_EQUALS || keyCode == KeyEvent.KEYCODE_PLUS) -> { vm.adjustZoom(10); return true }
+            ctrl && keyCode == KeyEvent.KEYCODE_MINUS -> { vm.adjustZoom(-10); return true }
+            ctrl && keyCode == KeyEvent.KEYCODE_0 -> { vm.adjustZoom(0, reset = true); return true }
+            keyCode == KeyEvent.KEYCODE_F11 -> { vm.toggleFullscreen(); return true }
+            alt && keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> { vm.goBack(); return true }
+            alt && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> { vm.goForward(); return true }
         }
         return super.onKeyDown(keyCode, event)
     }

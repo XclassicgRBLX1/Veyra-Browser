@@ -109,10 +109,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-import com.veyra.browser.data.local.SitePermissionEntity
-import com.veyra.browser.data.model.AddressBarPosition
 import com.veyra.browser.engine.PageTranslator
-import com.veyra.browser.engine.UrlAndSearchUtils
+import com.veyra.browser.rust.AddressBarPosition
+import com.veyra.browser.rust.BackgroundConfig
+import com.veyra.browser.rust.BrowserTab
+import com.veyra.browser.rust.SitePermission
+import com.veyra.browser.rust.VeyraNative
 import com.veyra.browser.ui.ActivePanel
 import com.veyra.browser.ui.BrowserViewModel
 import com.veyra.browser.ui.panels.BackgroundCustomizerScreen
@@ -126,6 +128,7 @@ import com.veyra.browser.ui.panels.SiteShieldSheet
 import com.veyra.browser.ui.startpage.StartPageScreen
 import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
+import com.veyra.browser.ui.theme.LiquidGlassRole
 import com.veyra.browser.ui.theme.LiquidLoadingBar
 import com.veyra.browser.ui.theme.LocalVeyraPalette
 import kotlinx.coroutines.delay
@@ -140,10 +143,10 @@ fun BrowserScreen(
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
 
-    val settings by vm.settings.collectAsState()
-    val tabs by vm.tabs.collectAsState()
-    val activeTabId by vm.activeTabId.collectAsState()
-    val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
+    val snap by vm.snapshot.collectAsState()
+    val settings = snap.settings
+    val tabs = snap.tabs
+    val activeTab = snap.activeTab
     val thumbnails by vm.thumbnails.collectAsState()
     val activePanel by vm.activePanel.collectAsState()
     val isFullscreen by vm.isFullscreen.collectAsState()
@@ -151,29 +154,17 @@ fun BrowserScreen(
     val readerArticle by vm.readerArticle.collectAsState()
     val findState by vm.findState.collectAsState()
     val weather by vm.weather.collectAsState()
-    val totalBlocked by vm.totalBlocked.collectAsState()
-    val closedTabs by vm.closedTabs.collectAsState()
-    val bookmarks by vm.bookmarks.collectAsState()
-    val history by vm.history.collectAsState()
-    val frequentlyVisited by vm.frequentlyVisited.collectAsState()
-    val recentlyVisited by vm.recentlyVisited.collectAsState()
-    val downloads by vm.downloads.collectAsState()
-    val sitePermissions by vm.sitePermissions.collectAsState()
-    val shortcuts by vm.shortcuts.collectAsState()
-    val credentials by vm.savedCredentials.collectAsState()
-    val autofillProfile by vm.autofillProfile.collectAsState()
     val suggestions by vm.suggestions.collectAsState()
     val historySuggestions by vm.historySuggestions.collectAsState()
-    val consoleLogs by vm.devTools.consoleLogs.collectAsState()
-    val networkLogs by vm.devTools.networkLogs.collectAsState()
-
     val pendingDownload by vm.pendingDownload.collectAsState()
     val pendingCredential by vm.pendingCredential.collectAsState()
     val autofillCandidates by vm.autofillCandidates.collectAsState()
     val pendingPermission by vm.pendingPermission.collectAsState()
     val toastMessage by vm.toastMessage.collectAsState()
 
-    val isBookmarked by vm.repo.observeIsBookmarked(activeTab.url).collectAsState(initial = false)
+    val isBookmarked = remember(snap.bookmarks, activeTab.url) {
+        activeTab.url.isNotBlank() && snap.bookmarks.any { it.url == activeTab.url }
+    }
 
     var showMenuSheet by remember { mutableStateOf(false) }
     var showTranslateDialog by remember { mutableStateOf(false) }
@@ -182,14 +173,10 @@ fun BrowserScreen(
     var startSearchFocusTrigger by remember { mutableIntStateOf(0) }
     val addressFocusRequester = remember { FocusRequester() }
 
-    // Never allow toolbar omnibox edit state to linger when returning to Start Page
     LaunchedEffect(activeTab.id, activeTab.isStartPage) {
-        if (activeTab.isStartPage) {
-            isEditingOmnibox = false
-        }
+        if (activeTab.isStartPage) isEditingOmnibox = false
     }
 
-    // Auto-focus toolbar omnibox whenever editing begins (fixes dead/unfocused top bar from Image 2)
     LaunchedEffect(isEditingOmnibox) {
         if (isEditingOmnibox) {
             delay(50)
@@ -224,9 +211,7 @@ fun BrowserScreen(
         val q = raw.trim()
         isEditingOmnibox = false
         keyboard?.hide()
-        if (q.isNotEmpty()) {
-            vm.navigateTo(q)
-        }
+        if (q.isNotEmpty()) vm.navigateTo(q)
     }
 
     BackHandler(enabled = true) {
@@ -251,7 +236,6 @@ fun BrowserScreen(
             .imePadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Optional Top Address Bar
             if (!isFullscreen && settings.addressBarPosition == AddressBarPosition.TOP) {
                 BrowserToolbar(
                     activeTab = activeTab,
@@ -290,7 +274,6 @@ fun BrowserScreen(
                 )
             }
 
-            // Find in Page Bar
             if (findState.active) {
                 FindInPageBar(
                     query = findState.query,
@@ -303,41 +286,33 @@ fun BrowserScreen(
                 )
             }
 
-            // Main Content Area: Start Page OR Real Chromium WebView
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (activeTab.isStartPage) {
                     StartPageScreen(
                         settings = settings,
                         isPrivate = activeTab.isPrivate,
-                        shortcuts = shortcuts,
-                        frequentlyVisited = frequentlyVisited,
-                        recentlyVisited = recentlyVisited,
-                        bookmarks = bookmarks,
+                        shortcuts = snap.shortcuts,
+                        frequentlyVisited = snap.frequentlyVisited,
+                        recentlyVisited = snap.recentlyVisited,
+                        bookmarks = snap.bookmarks,
                         weather = weather,
-                        totalBlocked = totalBlocked,
+                        totalBlocked = snap.totalAdsBlocked to snap.totalTrackersBlocked,
                         suggestions = suggestions,
                         historySuggestions = historySuggestions,
                         focusSearchTrigger = startSearchFocusTrigger,
-                        onSearchFocused = {
-                            isEditingOmnibox = false
-                        },
+                        onSearchFocused = { isEditingOmnibox = false },
                         onQueryChanged = vm::updateOmniboxQuery,
                         onNavigate = { vm.navigateTo(it) },
                         onSelectSearchEngine = { eng ->
-                            vm.viewModelScopeUpdateEngine(eng.id)
+                            vm.updateSettings { it.copy(selectedSearchEngineId = eng.id) }
                         },
-                        onRefreshWeather = { city ->
-                            vm.updateWeatherCity(city)
-                        },
-                        onAddShortcut = { title, url, color ->
-                            vm.addShortcutAction(title, url, color)
-                        },
-                        onDeleteShortcut = { vm.deleteShortcutAction(it) },
+                        onRefreshWeather = { city -> vm.updateWeatherCity(city) },
+                        onAddShortcut = { title, url, color -> vm.addShortcut(title, url, color) },
+                        onDeleteShortcut = { sc -> vm.deleteShortcut(sc.id) },
                         onOpenPanel = { vm.setActivePanel(it) },
                         onOpenPrivateTab = { vm.createNewTab(isPrivate = true) }
                     )
                 } else {
-                    // Real Android System WebView (Chromium) inside safe SwipeRefreshLayout
                     AndroidView(
                         factory = { ctx ->
                             SwipeRefreshLayout(ctx).apply {
@@ -353,9 +328,7 @@ fun BrowserScreen(
                         },
                         update = { swipeLayout ->
                             val wv = vm.webViewPool.getWebView(activeTab)
-                            swipeLayout.setOnChildScrollUpCallback { _, _ ->
-                                wv.canScrollVertically(-1)
-                            }
+                            swipeLayout.setOnChildScrollUpCallback { _, _ -> wv.canScrollVertically(-1) }
                             val currentChild = if (swipeLayout.childCount > 1) swipeLayout.getChildAt(1) else null
                             if (currentChild !== wv) {
                                 val toRemove = mutableListOf<android.view.View>()
@@ -380,10 +353,7 @@ fun BrowserScreen(
 
                     readerArticle?.let { article ->
                         if (activeTab.isReaderModeActive) {
-                            ReaderModeOverlay(
-                                article = article,
-                                onClose = { vm.toggleReaderMode() }
-                            )
+                            ReaderModeOverlay(article = article, onClose = { vm.toggleReaderMode() })
                         }
                     }
 
@@ -396,7 +366,6 @@ fun BrowserScreen(
                     }
                 }
 
-                // Toolbar autocomplete dropdown ONLY when browsing a webpage (never overlapping StartPage)
                 if (!activeTab.isStartPage && isEditingOmnibox &&
                     omniboxValue.text.isNotBlank() &&
                     (suggestions.isNotEmpty() || historySuggestions.isNotEmpty())
@@ -447,7 +416,6 @@ fun BrowserScreen(
                     }
                 }
 
-                // Pop-up Blocked Banner
                 activeTab.lastBlockedPopupUrl?.let {
                     Row(
                         modifier = Modifier
@@ -476,16 +444,13 @@ fun BrowserScreen(
                             Icons.Rounded.Close,
                             contentDescription = "Dismiss",
                             tint = palette.textMuted,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable {
-                                    vm.onTabUpdated(activeTab.id) { t -> t.copy(lastBlockedPopupUrl = null) }
-                                }
+                            modifier = Modifier.size(18.dp).clickable {
+                                vm.onPageStateChanged(activeTab.id)
+                            }
                         )
                     }
                 }
 
-                // Autofill Floating Pill
                 if (autofillCandidates.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -511,7 +476,7 @@ fun BrowserScreen(
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
-                        if (autofillProfile.email.isNotBlank()) {
+                        if (snap.autofillProfile.email.isNotBlank()) {
                             Text(
                                 text = "Profile",
                                 style = MaterialTheme.typography.labelMedium,
@@ -529,7 +494,6 @@ fun BrowserScreen(
                 }
             }
 
-            // Bottom Liquid Glass Capsule Toolbar
             if (!isFullscreen && settings.addressBarPosition == AddressBarPosition.BOTTOM) {
                 BrowserToolbar(
                     activeTab = activeTab,
@@ -569,15 +533,12 @@ fun BrowserScreen(
             }
         }
 
-        // Fullscreen Exit Pill
         if (isFullscreen) {
             AdaptivePrimaryButton(
                 label = "Exit",
                 icon = Icons.Rounded.FullscreenExit,
                 onClick = { vm.toggleFullscreen() },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp)
+                modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)
             )
         }
 
@@ -596,9 +557,9 @@ fun BrowserScreen(
             when (activePanel) {
                 ActivePanel.TAB_SWITCHER -> TabSwitcherOverlay(
                     tabs = tabs,
-                    activeTabId = activeTabId,
+                    activeTabId = snap.activeTabId,
                     thumbnails = thumbnails,
-                    closedTabs = closedTabs,
+                    closedTabs = snap.closedTabs,
                     layoutStyle = settings.tabLayoutStyle,
                     confirmCloseAll = settings.confirmCloseAllTabs,
                     onSelectTab = vm::switchToTab,
@@ -606,55 +567,55 @@ fun BrowserScreen(
                     onCloseTab = vm::closeTab,
                     onNewTab = { priv -> vm.createNewTab(isPrivate = priv) },
                     onCloseAll = vm::closeAllTabs,
-                    onRestoreClosedTab = vm::restoreClosedTab,
-                    onClearClosedTabs = { vm.clearClosedTabsAction() },
+                    onRestoreClosedTab = { rec -> vm.restoreClosedTab(rec.id) },
+                    onClearClosedTabs = vm::clearClosedTabs,
                     onDismiss = { vm.setActivePanel(ActivePanel.NONE) }
                 )
 
                 ActivePanel.BOOKMARKS -> BookmarksScreen(
-                    bookmarks = bookmarks,
+                    bookmarks = snap.bookmarks,
                     onOpenUrl = { url ->
                         vm.setActivePanel(ActivePanel.NONE)
                         vm.navigateTo(url)
                     },
-                    onAddBookmark = { t, u, f -> vm.addBookmarkAction(t, u, f) },
-                    onDeleteBookmark = { vm.deleteBookmarkAction(it) },
-                    onExportHtml = { vm.repo.exportBookmarksHtml(bookmarks) },
-                    onImportHtml = { html -> vm.repo.importBookmarksHtml(html) },
+                    onAddBookmark = vm::addBookmark,
+                    onDeleteBookmark = { bm -> vm.deleteBookmark(bm.id) },
+                    onExportHtml = vm::exportBookmarksHtml,
+                    onImportHtml = vm::importBookmarksHtml,
                     onToast = vm::showToast,
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
                 )
 
                 ActivePanel.HISTORY -> HistoryScreen(
-                    history = history,
+                    history = snap.history,
                     onOpenUrl = { url ->
                         vm.setActivePanel(ActivePanel.NONE)
                         vm.navigateTo(url)
                     },
-                    onDeleteItem = { vm.deleteHistoryAction(it) },
-                    onClearHistory = { since -> vm.clearHistoryAction(since) },
+                    onDeleteItem = { item -> vm.deleteHistoryItem(item.id) },
+                    onClearHistory = vm::clearHistorySince,
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
                 )
 
                 ActivePanel.DOWNLOADS -> DownloadsScreen(
-                    downloads = downloads,
+                    downloads = snap.downloads,
                     onOpenFile = { dl ->
                         if (!vm.downloadManager.openDownloadedFile(dl)) {
                             vm.showToast("Unable to open file")
                         }
                     },
                     onCancelDownload = vm.downloadManager::cancelDownload,
-                    onDeleteDownload = { vm.deleteDownloadAction(it) },
-                    onClearAll = { vm.clearDownloadsAction() },
+                    onDeleteDownload = vm::deleteDownload,
+                    onClearAll = vm::clearDownloads,
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
                 )
 
                 ActivePanel.PASSWORDS -> PasswordManagerScreen(
-                    credentials = credentials,
-                    autofillProfile = autofillProfile,
-                    onSaveCredential = { o, u, p -> vm.vault.saveCredential(o, u, p) },
-                    onDeleteCredential = { id -> vm.vault.deleteCredential(id) },
-                    onSaveAutofillProfile = { prof -> vm.vault.saveAutofillProfile(prof) },
+                    credentials = snap.credentials,
+                    autofillProfile = snap.autofillProfile,
+                    onSaveCredential = vm::saveCredential,
+                    onDeleteCredential = vm::deleteCredential,
+                    onSaveAutofillProfile = vm::saveAutofillProfile,
                     onToast = vm::showToast,
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
                 )
@@ -664,7 +625,7 @@ fun BrowserScreen(
                     onUpdateConfig = vm::updateBackgroundConfig,
                     onUploadMedia = vm::saveCustomBackgroundMedia,
                     onResetDefault = {
-                        vm.updateBackgroundConfig { com.veyra.browser.data.model.BackgroundConfig() }
+                        vm.updateBackgroundConfig { BackgroundConfig() }
                         vm.showToast("Background reset to default")
                     },
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
@@ -672,43 +633,42 @@ fun BrowserScreen(
 
                 ActivePanel.SETTINGS -> SettingsScreen(
                     settings = settings,
-                    sitePermissions = sitePermissions,
-                    onUpdateSettings = { transform -> vm.updateSettingsAction(transform) },
+                    sitePermissions = snap.sitePermissions,
+                    onUpdateSettings = vm::updateSettings,
+                    onAddCustomSearchEngine = vm::addCustomSearchEngine,
+                    onDeleteCustomSearchEngine = vm::deleteCustomSearchEngine,
                     onOpenPanel = vm::setActivePanel,
-                    onDeleteSitePermission = { vm.deleteSitePermissionAction(it) },
+                    onDeleteSitePermission = { perm -> vm.deleteSitePermission(perm.origin) },
                     onClearData = vm::clearAllBrowsingData,
-                    onResetSettings = {
-                        vm.resetSettingsAction()
-                        vm.showToast("Settings reset to default")
-                    },
+                    onResetSettings = vm::resetSettings,
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
                 )
 
                 ActivePanel.DEV_TOOLS -> DevToolsSheet(
                     activeUrl = activeTab.url,
                     webView = vm.webViewPool.findWebView(activeTab.id),
-                    consoleLogs = consoleLogs,
-                    networkLogs = networkLogs,
+                    consoleLogs = snap.consoleLogs,
+                    networkLogs = snap.networkLogs,
                     onEvaluateJs = vm::evaluateDevToolsJs,
-                    onClearConsole = vm.devTools::clearConsole,
-                    onClearNetwork = vm.devTools::clearNetwork,
+                    onClearConsole = vm::clearConsoleLogs,
+                    onClearNetwork = vm::clearNetworkLogs,
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
                 )
 
                 ActivePanel.SITE_SHIELD -> {
-                    val host = UrlAndSearchUtils.extractHost(activeTab.url).ifBlank { "current-site" }
-                    val existing = sitePermissions.firstOrNull { it.origin == host }
-                        ?: SitePermissionEntity(origin = host)
+                    val host = VeyraNative.extractHost(activeTab.url).ifBlank { "current-site" }
+                    val existing = snap.sitePermissions.firstOrNull { it.origin == host }
+                        ?: SitePermission(origin = host)
                     SiteShieldSheet(
                         url = activeTab.url,
                         blockedCountOnTab = activeTab.blockedAdsCount,
                         permission = existing,
                         onUpdatePermission = { perm ->
-                            vm.upsertSitePermissionAction(perm)
+                            vm.upsertSitePermission(perm)
                             vm.reloadOrStop()
                         },
                         onResetSite = {
-                            vm.deleteSitePermissionAction(existing)
+                            vm.deleteSitePermission(existing.origin)
                             vm.reloadOrStop()
                             vm.setActivePanel(ActivePanel.NONE)
                         },
@@ -827,7 +787,7 @@ fun BrowserScreen(
         AlertDialog(
             onDismissRequest = { vm.confirmSaveCredential(false) },
             title = { Text("Save Password?") },
-            text = { Text("Save login for ${cred.username} on ${cred.origin} in VEYRA's AES-256 encrypted vault?") },
+            text = { Text("Save login for ${cred.username} on ${cred.origin} in VEYRA's Rust AES-256-GCM vault?") },
             confirmButton = {
                 TextButton(onClick = { vm.confirmSaveCredential(true) }) { Text("Save") }
             },
@@ -841,7 +801,7 @@ fun BrowserScreen(
         AlertDialog(
             onDismissRequest = { vm.resolvePermissionPrompt(allow = false, remember = false) },
             title = { Text("Site Permission Request") },
-            text = { Text("${UrlAndSearchUtils.extractHost(perm.origin)} wants access to your ${perm.permissionType}.") },
+            text = { Text("${VeyraNative.extractHost(perm.origin)} wants access to your ${perm.permissionType}.") },
             confirmButton = {
                 TextButton(onClick = { vm.resolvePermissionPrompt(allow = true, remember = true) }) {
                     Text("Allow")
@@ -858,7 +818,7 @@ fun BrowserScreen(
 
 @Composable
 private fun BrowserToolbar(
-    activeTab: com.veyra.browser.data.model.BrowserTab,
+    activeTab: BrowserTab,
     tabsCount: Int,
     isEditing: Boolean,
     omniboxValue: TextFieldValue,
@@ -878,6 +838,7 @@ private fun BrowserToolbar(
     onMenu: () -> Unit
 ) {
     val palette = LocalVeyraPalette.current
+    val isSecure = activeTab.url.startsWith("https://", ignoreCase = true)
 
     Column(
         modifier = Modifier
@@ -886,6 +847,7 @@ private fun BrowserToolbar(
     ) {
         LiquidGlassBox(
             modifier = Modifier.fillMaxWidth(),
+            role = LiquidGlassRole.DOCK,
             cornerRadius = 24.dp,
             elevated = true,
             accentGlow = activeTab.isPrivate
@@ -926,7 +888,6 @@ private fun BrowserToolbar(
                         }
                     }
 
-                    // Address / Search Pill
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -939,14 +900,10 @@ private fun BrowserToolbar(
                     ) {
                         if (!activeTab.isStartPage && !isEditing) {
                             Icon(
-                                imageVector = if (UrlAndSearchUtils.isSecureUrl(activeTab.url))
-                                    Icons.Rounded.Lock else Icons.Rounded.Shield,
+                                imageVector = if (isSecure) Icons.Rounded.Lock else Icons.Rounded.Shield,
                                 contentDescription = "Site Shield",
-                                tint = if (UrlAndSearchUtils.isSecureUrl(activeTab.url))
-                                    palette.success else palette.accentPrimary,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable { onShield() }
+                                tint = if (isSecure) palette.success else palette.accentPrimary,
+                                modifier = Modifier.size(16.dp).clickable { onShield() }
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                         }
@@ -954,11 +911,7 @@ private fun BrowserToolbar(
                         if (isEditing) {
                             Box(modifier = Modifier.weight(1f)) {
                                 if (omniboxValue.text.isEmpty()) {
-                                    Text(
-                                        text = "Search or enter URL…",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = palette.textMuted
-                                    )
+                                    Text("Search or enter URL…", style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)
                                 }
                                 BasicTextField(
                                     value = omniboxValue,
@@ -982,9 +935,7 @@ private fun BrowserToolbar(
                                             ) {
                                                 onSubmitUrl()
                                                 true
-                                            } else {
-                                                false
-                                            }
+                                            } else false
                                         }
                                 )
                             }
@@ -993,9 +944,7 @@ private fun BrowserToolbar(
                                     Icons.Rounded.Close,
                                     contentDescription = "Clear",
                                     tint = palette.textMuted,
-                                    modifier = Modifier
-                                        .padding(horizontal = 4.dp)
-                                        .size(17.dp)
+                                    modifier = Modifier.padding(horizontal = 4.dp).size(17.dp)
                                         .clickable { onOmniboxValueChange(TextFieldValue("")) }
                                 )
                             } else {
@@ -1003,9 +952,7 @@ private fun BrowserToolbar(
                                     Icons.Rounded.Close,
                                     contentDescription = "Cancel",
                                     tint = palette.textMuted,
-                                    modifier = Modifier
-                                        .padding(horizontal = 4.dp)
-                                        .size(17.dp)
+                                    modifier = Modifier.padding(horizontal = 4.dp).size(17.dp)
                                         .clickable { onCancelEdit() }
                                 )
                             }
@@ -1025,17 +972,12 @@ private fun BrowserToolbar(
                             }
                         } else {
                             if (activeTab.isStartPage) {
-                                Icon(
-                                    Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = palette.accentPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                             }
                             Text(
                                 text = if (activeTab.isStartPage) "Search the web…"
-                                else UrlAndSearchUtils.formatDisplayHost(activeTab.url),
+                                else VeyraNative.formatDisplayHost(activeTab.url),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (activeTab.isStartPage) palette.textSecondary else palette.textPrimary,
                                 maxLines = 1,
@@ -1048,10 +990,7 @@ private fun BrowserToolbar(
                                     Icons.Rounded.AutoStories,
                                     contentDescription = "Reader Mode",
                                     tint = if (activeTab.isReaderModeActive) palette.accentPrimary else palette.textSecondary,
-                                    modifier = Modifier
-                                        .padding(start = 6.dp)
-                                        .size(17.dp)
-                                        .clickable { onReader() }
+                                    modifier = Modifier.padding(start = 6.dp).size(17.dp).clickable { onReader() }
                                 )
                             }
 
@@ -1060,10 +999,7 @@ private fun BrowserToolbar(
                                     imageVector = if (activeTab.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
                                     contentDescription = "Reload",
                                     tint = palette.textSecondary,
-                                    modifier = Modifier
-                                        .padding(start = 6.dp)
-                                        .size(17.dp)
-                                        .clickable { onReloadOrStop() }
+                                    modifier = Modifier.padding(start = 6.dp).size(17.dp).clickable { onReloadOrStop() }
                                 )
                             }
                         }
@@ -1072,15 +1008,9 @@ private fun BrowserToolbar(
                     if (!isEditing) {
                         Spacer(modifier = Modifier.width(4.dp))
                         IconButton(onClick = onHome, modifier = Modifier.size(34.dp)) {
-                            Icon(
-                                Icons.Rounded.Home,
-                                contentDescription = "Home",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(19.dp)
-                            )
+                            Icon(Icons.Rounded.Home, contentDescription = "Home", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
                         }
 
-                        // Adaptive Background-Matched Tab Switcher Pill
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -1097,12 +1027,7 @@ private fun BrowserToolbar(
                         }
 
                         IconButton(onClick = onMenu, modifier = Modifier.size(34.dp)) {
-                            Icon(
-                                Icons.Rounded.MoreVert,
-                                contentDescription = "Menu",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "Menu", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -1115,7 +1040,7 @@ private fun BrowserToolbar(
 
 @Composable
 private fun BrowserActionMenu(
-    activeTab: com.veyra.browser.data.model.BrowserTab,
+    activeTab: BrowserTab,
     isBookmarked: Boolean,
     onNewTab: () -> Unit,
     onNewPrivateTab: () -> Unit,
@@ -1225,12 +1150,7 @@ private fun BrowserActionMenu(
                         .padding(vertical = 12.dp, horizontal = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
-                        tint = fg,
-                        modifier = Modifier.size(21.dp)
-                    )
+                    Icon(imageVector = item.icon, contentDescription = item.label, tint = fg, modifier = Modifier.size(21.dp))
                     Spacer(modifier = Modifier.height(5.dp))
                     Text(
                         text = item.label,

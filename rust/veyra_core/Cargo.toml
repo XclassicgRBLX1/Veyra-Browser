@@ -1,15 +1,19 @@
 [package]
 name = "veyra_core"
-version = "1.1.0"
+version = "2.0.0"
 edition = "2021"
-description = "Native Rust core engine for VEYRA Browser (URL resolution, ad/tracker blocking, safe browsing, adaptive background palette extraction, and JNI bridge)"
+description = "Rust-first core engine for VEYRA Browser: state, tabs, persistence, AES-256-GCM vault, ad/tracker shield, safe browsing, adaptive palette, and Liquid Glass material system"
 
 [lib]
 name = "veyra_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+aes-gcm = "0.10.3"
+getrandom = "0.2.15"
 jni = { version = "0.21.1", default-features = false }
+serde = { version = "1.0.215", features = ["derive"] }
+serde_json = "1.0.133"
 url = "2.5.4"
 
 [profile.release]
@@ -17,3 +21,4 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+panic = "abort"

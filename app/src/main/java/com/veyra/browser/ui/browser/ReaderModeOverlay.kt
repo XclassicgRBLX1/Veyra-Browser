@@ -37,8 +37,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.veyra.browser.data.model.ReaderArticle
+import com.veyra.browser.rust.ReaderArticle
 import com.veyra.browser.ui.theme.LiquidGlassBox
+import com.veyra.browser.ui.theme.LiquidGlassRole
 import com.veyra.browser.ui.theme.LocalVeyraPalette
 
 private enum class ReaderPaperTheme(val bg: Color, val fg: Color, val label: String) {

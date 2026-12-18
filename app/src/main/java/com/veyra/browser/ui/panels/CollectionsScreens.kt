@@ -56,12 +56,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.veyra.browser.data.local.BookmarkEntity
-import com.veyra.browser.data.local.DownloadEntity
-import com.veyra.browser.data.local.HistoryEntity
-import com.veyra.browser.data.model.AutofillProfile
-import com.veyra.browser.data.model.DownloadStatus
-import com.veyra.browser.data.model.SavedCredential
+import com.veyra.browser.rust.AutofillProfile
+import com.veyra.browser.rust.BookmarkItem
+import com.veyra.browser.rust.DownloadItem
+import com.veyra.browser.rust.DownloadStatus
+import com.veyra.browser.rust.HistoryItem
+import com.veyra.browser.rust.SavedCredential
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
 import kotlinx.coroutines.launch
@@ -71,12 +71,12 @@ import java.util.Locale
 
 @Composable
 fun BookmarksScreen(
-    bookmarks: List<BookmarkEntity>,
+    bookmarks: List<BookmarkItem>,
     onOpenUrl: (String) -> Unit,
     onAddBookmark: (title: String, url: String, folder: String) -> Unit,
-    onDeleteBookmark: (BookmarkEntity) -> Unit,
-    onExportHtml: suspend () -> String,
-    onImportHtml: suspend (String) -> Int,
+    onDeleteBookmark: (BookmarkItem) -> Unit,
+    onExportHtml: () -> String,
+    onImportHtml: (String) -> Unit,
     onToast: (String) -> Unit,
     onClose: () -> Unit
 ) {
@@ -122,8 +122,7 @@ fun BookmarksScreen(
                 val html = runCatching {
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 }.getOrNull() ?: ""
-                val count = onImportHtml(html)
-                onToast("Imported $count bookmarks")
+                onImportHtml(html)
             }
         }
     }
@@ -241,9 +240,9 @@ fun BookmarksScreen(
 
 @Composable
 fun HistoryScreen(
-    history: List<HistoryEntity>,
+    history: List<HistoryItem>,
     onOpenUrl: (String) -> Unit,
-    onDeleteItem: (HistoryEntity) -> Unit,
+    onDeleteItem: (HistoryItem) -> Unit,
     onClearHistory: (sinceMs: Long) -> Unit,
     onClose: () -> Unit
 ) {
@@ -346,10 +345,10 @@ fun HistoryScreen(
 
 @Composable
 fun DownloadsScreen(
-    downloads: List<DownloadEntity>,
-    onOpenFile: (DownloadEntity) -> Unit,
-    onCancelDownload: (DownloadEntity) -> Unit,
-    onDeleteDownload: (DownloadEntity) -> Unit,
+    downloads: List<DownloadItem>,
+    onOpenFile: (DownloadItem) -> Unit,
+    onCancelDownload: (DownloadItem) -> Unit,
+    onDeleteDownload: (DownloadItem) -> Unit,
     onClearAll: () -> Unit,
     onClose: () -> Unit
 ) {

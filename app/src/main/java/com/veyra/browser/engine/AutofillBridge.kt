@@ -2,8 +2,8 @@ package com.veyra.browser.engine
 
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
-import com.veyra.browser.data.model.AutofillProfile
-import com.veyra.browser.data.model.SavedCredential
+import com.veyra.browser.rust.AutofillProfile
+import com.veyra.browser.rust.SavedCredential
 import org.json.JSONObject
 
 class AutofillJsInterface(

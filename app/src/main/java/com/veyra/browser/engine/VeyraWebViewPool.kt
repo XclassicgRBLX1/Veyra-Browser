@@ -28,16 +28,34 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
-import com.veyra.browser.data.local.SitePermissionEntity
-import com.veyra.browser.data.model.BrowserSettings
-import com.veyra.browser.data.model.BrowserTab
-import com.veyra.browser.data.model.PermissionPolicy
+import com.veyra.browser.rust.BrowserSettings
+import com.veyra.browser.rust.BrowserTab
+import com.veyra.browser.rust.DevToolsDomSummary
+import com.veyra.browser.rust.PermissionPolicy
+import com.veyra.browser.rust.SitePermission
+import com.veyra.browser.rust.ThemeMode
+import com.veyra.browser.rust.VeyraNative
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
 
 interface WebViewCallbacks {
-    fun onTabUpdated(tabId: String, updater: (BrowserTab) -> BrowserTab)
-    fun onPageVisited(tabId: String, title: String, url: String)
-    fun onBlockedResource(tabId: String, category: BlockCategory)
+    fun onPageStateChanged(
+        tabId: String,
+        url: String? = null,
+        title: String? = null,
+        isLoading: Boolean? = null,
+        progress: Int? = null,
+        canGoBack: Boolean? = null,
+        canGoForward: Boolean? = null,
+        isReaderAvailable: Boolean? = null,
+        safeBrowsingThreatUrl: String? = null,
+        blockedPopupUrl: String? = null
+    )
+    fun onPageVisited(title: String, url: String)
+    fun onBlockedResource(tabId: String, category: Int)
+    fun onNetworkLog(url: String, method: String, resourceType: String, blocked: Boolean)
+    fun onConsoleLog(level: String, message: String, source: String, line: Int)
     fun onOpenNewTab(url: String, isPrivate: Boolean, inBackground: Boolean)
     fun onDownloadRequested(
         tabId: String,
@@ -64,14 +82,19 @@ interface WebViewCallbacks {
 
 class VeyraWebViewPool(
     appContext: Context,
-    val devTools: DevToolsBridge,
     private val callbacks: WebViewCallbacks
 ) {
     private val contextWrapper = MutableContextWrapper(appContext.applicationContext)
     private val context: Context get() = contextWrapper
     private val webViews = ConcurrentHashMap<String, WebView>()
     private val tabCurrentUrls = ConcurrentHashMap<String, String>()
-    private val sitePermissionsCache = ConcurrentHashMap<String, SitePermissionEntity>()
+    private val sitePermissionsCache = ConcurrentHashMap<String, SitePermission>()
+    private val desktopUa =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private var defaultMobileUa: String? = null
+
+    @Volatile
+    private var currentSettings: BrowserSettings = BrowserSettings()
 
     fun attachActivity(activity: Activity) {
         contextWrapper.baseContext = activity
@@ -80,12 +103,6 @@ class VeyraWebViewPool(
     fun detachActivity(appContext: Context) {
         contextWrapper.baseContext = appContext.applicationContext
     }
-    private val desktopUa =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    private var defaultMobileUa: String? = null
-
-    @Volatile
-    private var currentSettings: BrowserSettings = BrowserSettings()
 
     fun updateSettings(settings: BrowserSettings) {
         currentSettings = settings
@@ -94,8 +111,9 @@ class VeyraWebViewPool(
         }
     }
 
-    fun cacheSitePermission(permission: SitePermissionEntity) {
-        sitePermissionsCache[permission.origin.lowercase()] = permission
+    fun syncSitePermissions(list: List<SitePermission>) {
+        sitePermissionsCache.clear()
+        list.forEach { sitePermissionsCache[it.origin.lowercase()] = it }
     }
 
     fun getWebView(tab: BrowserTab): WebView {
@@ -105,6 +123,17 @@ class VeyraWebViewPool(
     fun findWebView(tabId: String): WebView? = webViews[tabId]
 
     fun hasWebView(tabId: String): Boolean = webViews.containsKey(tabId)
+
+    /**
+     * Low-RAM Android optimization: pause/hibernate all background WebViews when OS requests memory trim.
+     */
+    fun trimMemory(activeTabId: String) {
+        webViews.keys.toList().forEach { id ->
+            if (id != activeTabId) {
+                destroyTab(id)
+            }
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(tab: BrowserTab): WebView {
@@ -165,7 +194,7 @@ class VeyraWebViewPool(
         zoomPercent: Int?,
         isDesktop: Boolean?
     ) {
-        val host = UrlAndSearchUtils.extractHost(wv.url ?: "")
+        val host = VeyraNative.extractHost(tabCurrentUrls.values.firstOrNull() ?: "")
         val sitePerm = sitePermissionsCache[host]
 
         wv.settings.apply {
@@ -188,13 +217,9 @@ class VeyraWebViewPool(
             } else {
                 WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             }
-            cacheMode = if (isPrivate) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+            cacheMode = if (isPrivate || !settings.preloadPagesEnabled) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
             loadsImagesAutomatically = !settings.liteModeEnabled
-            if (zoomPercent != null) {
-                textZoom = zoomPercent
-            } else {
-                textZoom = settings.defaultZoomPercent
-            }
+            textZoom = zoomPercent ?: settings.defaultZoomPercent
             if (isDesktop != null) {
                 userAgentString = if (isDesktop) desktopUa else defaultMobileUa
             }
@@ -205,7 +230,7 @@ class VeyraWebViewPool(
                 WebSettingsCompat.setSafeBrowsingEnabled(wv.settings, settings.safeBrowsingEnabled)
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-                val isDark = settings.themeMode != com.veyra.browser.data.model.ThemeMode.LIGHT
+                val isDark = settings.themeMode != ThemeMode.LIGHT
                 WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, isDark)
             }
         }
@@ -249,19 +274,16 @@ class VeyraWebViewPool(
         }
     }
 
-    fun hibernateTab(tabId: String) {
+    fun destroyTab(tabId: String) {
         tabCurrentUrls.remove(tabId)
         val wv = webViews.remove(tabId) ?: return
         wv.post {
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.stopLoading()
             wv.onPause()
+            wv.removeJavascriptInterface("VeyraAutofill")
             wv.destroy()
         }
-    }
-
-    fun destroyTab(tabId: String) {
-        hibernateTab(tabId)
     }
 
     fun destroyAll() {
@@ -290,13 +312,10 @@ class VeyraWebViewPool(
                 val url = request?.url?.toString() ?: return false
                 val scheme = request.url?.scheme?.lowercase() ?: ""
 
-                // Threat heuristic guard
                 if (currentSettings.safeBrowsingEnabled) {
-                    val assessment = SafeBrowsingGuard.assessUrl(url)
-                    if (assessment.isDangerous) {
-                        callbacks.onTabUpdated(tabId) {
-                            it.copy(safeBrowsingThreatUrl = url, isLoading = false)
-                        }
+                    val reason = VeyraNative.assessUrlThreat(url)
+                    if (reason.isNotBlank()) {
+                        callbacks.onPageStateChanged(tabId, isLoading = false, safeBrowsingThreatUrl = url)
                         return true
                     }
                 }
@@ -305,7 +324,6 @@ class VeyraWebViewPool(
                     return false
                 }
 
-                // Handle external app schemes (mailto, tel, intent) safely
                 runCatching {
                     val intent = if (scheme == "intent") {
                         Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
@@ -323,25 +341,24 @@ class VeyraWebViewPool(
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val reqUrl = request?.url?.toString() ?: return null
-                // NEVER touch WebView methods on Chrome_IOThread; read cached tab URL instead
                 val currentPageUrl = tabCurrentUrls[tabId] ?: ""
-                val pageHost = UrlAndSearchUtils.extractHost(currentPageUrl)
+                val pageHost = VeyraNative.extractHost(currentPageUrl)
                 val sitePerm = sitePermissionsCache[pageHost]
                 val shieldOn = sitePerm?.adShieldEnabled ?: true
 
-                val category = if (shieldOn) {
-                    AdTrackerBlocker.classifyRequest(
+                val category = if (shieldOn && VeyraNative.isNativeLoaded) {
+                    VeyraNative.classifyRequest(
                         requestUrl = reqUrl,
                         pageHost = pageHost,
                         blockAds = currentSettings.adBlockEnabled,
                         blockTrackers = currentSettings.trackerBlockEnabled
                     )
                 } else {
-                    BlockCategory.NONE
+                    0
                 }
 
-                val isBlocked = category != BlockCategory.NONE
-                devTools.logNetwork(
+                val isBlocked = category != 0
+                callbacks.onNetworkLog(
                     url = reqUrl,
                     method = request.method ?: "GET",
                     resourceType = if (request.isForMainFrame) "document" else "subresource",
@@ -350,7 +367,14 @@ class VeyraWebViewPool(
 
                 if (isBlocked) {
                     callbacks.onBlockedResource(tabId, category)
-                    return AdTrackerBlocker.emptyBlockedResponse()
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        200,
+                        "Blocked by VEYRA Rust Shield",
+                        mapOf("X-Veyra-Shield" to "blocked"),
+                        ByteArrayInputStream(ByteArray(0))
+                    )
                 }
                 return super.shouldInterceptRequest(view, request)
             }
@@ -358,19 +382,15 @@ class VeyraWebViewPool(
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val currentUrl = url ?: return
                 tabCurrentUrls[tabId] = currentUrl
-                callbacks.onTabUpdated(tabId) {
-                    it.copy(
-                        url = currentUrl,
-                        isStartPage = false,
-                        isLoading = true,
-                        progress = 12,
-                        canGoBack = view?.canGoBack() ?: false,
-                        canGoForward = view?.canGoForward() ?: false,
-                        isReaderModeAvailable = false,
-                        isReaderModeActive = false,
-                        safeBrowsingThreatUrl = null
-                    )
-                }
+                callbacks.onPageStateChanged(
+                    tabId = tabId,
+                    url = currentUrl,
+                    isLoading = true,
+                    progress = 12,
+                    canGoBack = view?.canGoBack() ?: false,
+                    canGoForward = view?.canGoForward() ?: false,
+                    isReaderAvailable = false
+                )
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -378,31 +398,28 @@ class VeyraWebViewPool(
                 val finishedUrl = url ?: wv.url ?: ""
                 tabCurrentUrls[tabId] = finishedUrl
                 val title = wv.title?.takeIf { it.isNotBlank() }
-                    ?: UrlAndSearchUtils.formatDisplayHost(finishedUrl)
+                    ?: VeyraNative.formatDisplayHost(finishedUrl)
 
-                callbacks.onTabUpdated(tabId) {
-                    it.copy(
-                        url = finishedUrl,
-                        title = title,
-                        isLoading = false,
-                        progress = 100,
-                        canGoBack = wv.canGoBack(),
-                        canGoForward = wv.canGoForward()
-                    )
-                }
+                callbacks.onPageStateChanged(
+                    tabId = tabId,
+                    url = finishedUrl,
+                    title = title,
+                    isLoading = false,
+                    progress = 100,
+                    canGoBack = wv.canGoBack(),
+                    canGoForward = wv.canGoForward()
+                )
 
                 if (!isPrivate && finishedUrl.startsWith("http")) {
-                    callbacks.onPageVisited(tabId, title, finishedUrl)
+                    callbacks.onPageVisited(title, finishedUrl)
                 }
 
-                // Inject cosmetic ad hiding if enabled
-                val host = UrlAndSearchUtils.extractHost(finishedUrl)
+                val host = VeyraNative.extractHost(finishedUrl)
                 val siteShield = sitePermissionsCache[host]?.adShieldEnabled ?: true
                 if (currentSettings.adBlockEnabled && siteShield) {
-                    wv.evaluateJavascript(AdTrackerBlocker.COSMETIC_AD_HIDE_JS, null)
+                    wv.evaluateJavascript(COSMETIC_AD_HIDE_JS, null)
                 }
 
-                // Inject force zoom viewport override if enabled in Accessibility
                 if (currentSettings.forceEnableZoom) {
                     wv.evaluateJavascript(
                         "(function(){var m=document.querySelector('meta[name=viewport]');if(m){m.setAttribute('content','width=device-width,initial-scale=1,user-scalable=yes');}})();",
@@ -410,18 +427,15 @@ class VeyraWebViewPool(
                     )
                 }
 
-                // Inject autofill form hook
                 if (!isPrivate && (currentSettings.autofillEnabled || currentSettings.savePasswordsPrompt)) {
                     wv.evaluateJavascript(AutofillScripts.HOOK_FORMS_JS, null)
                 }
 
-                // Check if Reader Mode is suitable for this page
                 wv.evaluateJavascript(ReaderModeExtractor.CHECK_READABLE_JS) { result ->
                     val readable = result?.contains("true") == true
-                    callbacks.onTabUpdated(tabId) { it.copy(isReaderModeAvailable = readable) }
+                    callbacks.onPageStateChanged(tabId, isReaderAvailable = readable)
                 }
 
-                // Capture live thumbnail for Tab Switcher
                 captureThumbnail(tabId, wv)
             }
 
@@ -431,8 +445,8 @@ class VeyraWebViewPool(
                 error: WebResourceError?
             ) {
                 if (request?.isForMainFrame == true) {
-                    callbacks.onTabUpdated(tabId) { it.copy(isLoading = false, progress = 100) }
-                    devTools.logConsole(
+                    callbacks.onPageStateChanged(tabId, isLoading = false, progress = 100)
+                    callbacks.onConsoleLog(
                         level = "ERROR",
                         message = "Load failed (${error?.errorCode}): ${error?.description}",
                         source = request.url?.toString() ?: "",
@@ -451,9 +465,7 @@ class VeyraWebViewPool(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                     if (currentSettings.safeBrowsingEnabled) {
                         callback?.backToSafety(true)
-                        callbacks.onTabUpdated(tabId) {
-                            it.copy(safeBrowsingThreatUrl = url, isLoading = false)
-                        }
+                        callbacks.onPageStateChanged(tabId, isLoading = false, safeBrowsingThreatUrl = url)
                     } else {
                         callback?.proceed(true)
                     }
@@ -467,25 +479,24 @@ class VeyraWebViewPool(
     private fun createWebChromeClient(tabId: String, isPrivate: Boolean): WebChromeClient {
         return object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                callbacks.onTabUpdated(tabId) {
-                    it.copy(
-                        progress = newProgress,
-                        isLoading = newProgress in 1..99,
-                        canGoBack = view?.canGoBack() ?: it.canGoBack,
-                        canGoForward = view?.canGoForward() ?: it.canGoForward
-                    )
-                }
+                callbacks.onPageStateChanged(
+                    tabId = tabId,
+                    progress = newProgress,
+                    isLoading = newProgress in 1..99,
+                    canGoBack = view?.canGoBack(),
+                    canGoForward = view?.canGoForward()
+                )
             }
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 if (!title.isNullOrBlank()) {
-                    callbacks.onTabUpdated(tabId) { it.copy(title = title) }
+                    callbacks.onPageStateChanged(tabId, title = title)
                 }
             }
 
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                 consoleMessage?.let {
-                    devTools.logConsole(
+                    callbacks.onConsoleLog(
                         level = it.messageLevel().name,
                         message = it.message(),
                         source = it.sourceId() ?: "",
@@ -501,24 +512,17 @@ class VeyraWebViewPool(
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
-                val hitResult = view?.hitTestResult
-                val targetUrl = hitResult?.extra
-                val host = UrlAndSearchUtils.extractHost(view?.url ?: "")
+                val targetUrl = view?.hitTestResult?.extra
+                val host = VeyraNative.extractHost(tabCurrentUrls[tabId] ?: "")
                 val popupsAllowed = sitePermissionsCache[host]?.popupsAllowed == true
 
                 if (currentSettings.popupBlockEnabled && !popupsAllowed && !isUserGesture) {
-                    callbacks.onTabUpdated(tabId) {
-                        it.copy(
-                            blockedPopupsCount = it.blockedPopupsCount + 1,
-                            lastBlockedPopupUrl = targetUrl
-                        )
-                    }
+                    callbacks.onPageStateChanged(tabId, blockedPopupUrl = targetUrl ?: "")
                     return false
                 }
 
                 if (!targetUrl.isNullOrBlank() && URLUtil.isNetworkUrl(targetUrl)) {
                     callbacks.onOpenNewTab(targetUrl, isPrivate, false)
-                    return false
                 }
                 return false
             }
@@ -537,7 +541,7 @@ class VeyraWebViewPool(
                 callback: GeolocationPermissions.Callback?
             ) {
                 val orig = origin ?: return
-                val host = UrlAndSearchUtils.extractHost(orig)
+                val host = VeyraNative.extractHost(orig)
                 val saved = sitePermissionsCache[host]?.locationPolicy ?: PermissionPolicy.ASK
                 when (saved) {
                     PermissionPolicy.ALLOW -> callback?.invoke(orig, true, false)
@@ -551,7 +555,7 @@ class VeyraWebViewPool(
             override fun onPermissionRequest(request: PermissionRequest?) {
                 val req = request ?: return
                 val orig = req.origin?.toString() ?: ""
-                val host = UrlAndSearchUtils.extractHost(orig)
+                val host = VeyraNative.extractHost(orig)
                 val sitePerm = sitePermissionsCache[host]
 
                 val needsCamera = req.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
@@ -597,14 +601,92 @@ class VeyraWebViewPool(
     private fun captureThumbnail(tabId: String, wv: WebView) {
         if (wv.width <= 0 || wv.height <= 0) return
         runCatching {
-            val scale = 0.28f
-            val w = (wv.width * scale).toInt().coerceIn(120, 400)
-            val h = (wv.height * scale).toInt().coerceIn(160, 640)
+            val scale = 0.24f
+            val w = (wv.width * scale).toInt().coerceIn(96, 320)
+            val h = (wv.height * scale).toInt().coerceIn(140, 520)
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
             val canvas = Canvas(bmp)
             canvas.scale(scale, scale)
             wv.draw(canvas)
             callbacks.onThumbnailCaptured(tabId, bmp)
+        }
+    }
+
+    companion object {
+        private const val COSMETIC_AD_HIDE_JS = """
+            (function() {
+                if (window.__veyraCosmeticApplied) return;
+                window.__veyraCosmeticApplied = true;
+                var style = document.createElement('style');
+                style.id = 'veyra-adblock-style';
+                style.textContent = [
+                    'ins.adsbygoogle',
+                    '[id^="google_ads_iframe"]',
+                    '[id^="div-gpt-ad"]',
+                    '.ad-container, .ad-banner, .sponsored-ad, .taboola-widget, .outbrain-widget',
+                    '[data-ad-slot], [data-google-query-id]'
+                ].join(',') + ' { display: none !important; height: 0 !important; min-height: 0 !important; }';
+                (document.head || document.documentElement).appendChild(style);
+            })();
+        """
+
+        const val INSPECT_DOM_JS = """
+            (function() {
+                try {
+                    var html = document.documentElement ? document.documentElement.outerHTML : '';
+                    return JSON.stringify({
+                        title: document.title || '',
+                        url: location.href || '',
+                        nodeCount: document.getElementsByTagName('*').length,
+                        scriptCount: document.scripts.length,
+                        styleCount: document.styleSheets.length,
+                        imageCount: document.images.length,
+                        linkCount: document.links.length,
+                        htmlPreview: html.substring(0, 6000)
+                    });
+                } catch (e) { return JSON.stringify({ error: String(e) }); }
+            })();
+        """
+
+        const val INSPECT_STORAGE_JS = """
+            (function() {
+                try {
+                    var ls = {};
+                    for (var i = 0; i < localStorage.length; i++) {
+                        var k = localStorage.key(i);
+                        ls[k] = localStorage.getItem(k);
+                    }
+                    return JSON.stringify({ cookies: document.cookie || '', localStorage: ls, sessionStorageCount: sessionStorage.length }, null, 2);
+                } catch (e) { return JSON.stringify({ error: String(e) }); }
+            })();
+        """
+
+        fun parseDomSummary(rawJsResult: String?): DevToolsDomSummary? {
+            if (rawJsResult.isNullOrBlank() || rawJsResult == "null") return null
+            return runCatching {
+                val unquoted = if (rawJsResult.startsWith("\"")) {
+                    JSONObject("{\"v\":$rawJsResult}").getString("v")
+                } else rawJsResult
+                val obj = JSONObject(unquoted)
+                if (obj.has("error")) return null
+                DevToolsDomSummary(
+                    title = obj.optString("title"),
+                    url = obj.optString("url"),
+                    nodeCount = obj.optInt("nodeCount"),
+                    scriptCount = obj.optInt("scriptCount"),
+                    styleCount = obj.optInt("styleCount"),
+                    imageCount = obj.optInt("imageCount"),
+                    linkCount = obj.optInt("linkCount"),
+                    htmlPreview = obj.optString("htmlPreview")
+                )
+            }.getOrNull()
+        }
+
+        fun unquoteJsString(raw: String?): String {
+            if (raw == null || raw == "null") return "null"
+            return runCatching {
+                if (raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
+            }.getOrDefault(raw)
         }
     }
 }

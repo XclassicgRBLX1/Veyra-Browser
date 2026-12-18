@@ -9,9 +9,8 @@ import android.os.Environment
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import androidx.core.content.FileProvider
-import com.veyra.browser.data.local.DownloadEntity
-import com.veyra.browser.data.model.DownloadStatus
-import com.veyra.browser.data.repository.BrowserRepository
+import com.veyra.browser.rust.DownloadItem
+import com.veyra.browser.rust.DownloadStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -20,8 +19,9 @@ import java.io.File
 
 class VeyraDownloadManager(
     private val context: Context,
-    private val repository: BrowserRepository,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onDownloadStarted: (fileName: String, url: String, mimeType: String, systemId: Long) -> Unit,
+    private val onDownloadProgress: (systemId: Long, status: DownloadStatus, downloaded: Long, total: Long, localUri: String?) -> Unit
 ) {
     private val systemManager =
         context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -54,18 +54,8 @@ class VeyraDownloadManager(
             }
 
             val sysId = systemManager.enqueue(request)
-            scope.launch(Dispatchers.IO) {
-                repository.insertDownload(
-                    DownloadEntity(
-                        fileName = fileName,
-                        url = url,
-                        mimeType = resolvedMime,
-                        status = DownloadStatus.RUNNING,
-                        systemDownloadId = sysId
-                    )
-                )
-                pollDownloadProgress(sysId)
-            }
+            onDownloadStarted(fileName, url, resolvedMime, sysId)
+            pollDownloadProgress(sysId)
             sysId
         }.getOrNull()
     }
@@ -104,13 +94,7 @@ class VeyraDownloadManager(
                             else -> DownloadStatus.PENDING
                         }
 
-                        repository.updateDownloadBySystemId(
-                            systemId = systemId,
-                            status = mapped,
-                            downloadedBytes = downloaded,
-                            totalBytes = total,
-                            localUri = localUri
-                        )
+                        onDownloadProgress(systemId, mapped, downloaded, total, localUri)
                     } else {
                         active = false
                     }
@@ -122,17 +106,15 @@ class VeyraDownloadManager(
         }
     }
 
-    fun cancelDownload(entity: DownloadEntity) {
-        if (entity.systemDownloadId > 0) {
-            runCatching { systemManager.remove(entity.systemDownloadId) }
+    fun cancelDownload(item: DownloadItem) {
+        if (item.systemDownloadId > 0) {
+            runCatching { systemManager.remove(item.systemDownloadId) }
         }
-        scope.launch {
-            repository.updateDownload(entity.copy(status = DownloadStatus.CANCELLED))
-        }
+        onDownloadProgress(item.systemDownloadId, DownloadStatus.CANCELLED, item.downloadedBytes, item.totalBytes, item.localUri)
     }
 
-    fun openDownloadedFile(entity: DownloadEntity): Boolean {
-        val uriString = entity.localUri ?: return false
+    fun openDownloadedFile(item: DownloadItem): Boolean {
+        val uriString = item.localUri ?: return false
         return runCatching {
             val rawUri = Uri.parse(uriString)
             val contentUri = if (rawUri.scheme == "file" && rawUri.path != null) {
@@ -145,7 +127,7 @@ class VeyraDownloadManager(
                 rawUri
             }
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(contentUri, entity.mimeType)
+                setDataAndType(contentUri, item.mimeType)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(intent)

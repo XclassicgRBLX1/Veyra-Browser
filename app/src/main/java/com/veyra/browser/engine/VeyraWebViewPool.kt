@@ -54,6 +54,8 @@ interface WebViewCallbacks {
         blockedPopupUrl: String? = null
     )
     fun onFaviconBitmapReceived(tabId: String, url: String, bitmap: Bitmap)
+    fun onFaviconUrlDiscovered(tabId: String, url: String, iconUrl: String)
+    fun onExtensionExecutionResults(pageUrl: String, jsonResult: String)
     fun onPageVisited(title: String, url: String)
     fun onBlockedResource(tabId: String, category: Int)
     fun onNetworkLog(url: String, method: String, resourceType: String, blocked: Boolean)
@@ -470,7 +472,11 @@ class VeyraWebViewPool(
                 // Run active Rust-managed Browser Extensions (CSS & JS content scripts)
                 val extScript = VeyraNative.getExtensionScriptForUrl(finishedUrl)
                 if (extScript.isNotBlank()) {
-                    wv.evaluateJavascript(extScript, null)
+                    wv.evaluateJavascript(extScript) { resJson ->
+                        if (!resJson.isNullOrBlank() && resJson != "null") {
+                            callbacks.onExtensionExecutionResults(finishedUrl, resJson)
+                        }
+                    }
                 }
 
                 if (!isPrivate && (currentSettings.autofillEnabled || currentSettings.savePasswordsPrompt)) {
@@ -482,13 +488,16 @@ class VeyraWebViewPool(
                     callbacks.onPageStateChanged(tabId, isReaderAvailable = readable)
                 }
 
-                // Extract crisp <link rel="icon"> or apple-touch-icon from the live DOM
-                wv.evaluateJavascript(FAVICON_EXTRACT_JS) { rawIcon ->
-                    val iconUrl = rawIcon?.trim()?.removeSurrounding("\"")?.takeIf {
-                        it.startsWith("http://") || it.startsWith("https://")
-                    }
-                    if (!iconUrl.isNullOrBlank()) {
-                        callbacks.onPageStateChanged(tabId, faviconUrl = iconUrl)
+                // Extract crisp <link rel="icon">, SVG, PNG, or apple-touch-icon from the live DOM
+                if (currentSettings.autoFaviconsEnabled && !isPrivate) {
+                    wv.evaluateJavascript(FAVICON_EXTRACT_JS) { rawIcon ->
+                        val iconUrl = unquoteJsString(rawIcon).trim().takeIf {
+                            it.startsWith("http://") || it.startsWith("https://")
+                        }
+                        if (!iconUrl.isNullOrBlank()) {
+                            callbacks.onPageStateChanged(tabId, faviconUrl = iconUrl)
+                            callbacks.onFaviconUrlDiscovered(tabId, finishedUrl, iconUrl)
+                        }
                     }
                 }
 
@@ -551,7 +560,7 @@ class VeyraWebViewPool(
             }
 
             override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
-                if (icon != null && !icon.isRecycled) {
+                if (currentSettings.autoFaviconsEnabled && icon != null && !icon.isRecycled) {
                     val pageUrl = tabCurrentUrls[tabId] ?: view?.url ?: ""
                     callbacks.onFaviconBitmapReceived(tabId, pageUrl, icon)
                 }

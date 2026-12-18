@@ -93,6 +93,7 @@ import com.veyra.browser.ui.ActivePanel
 import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.HudPillButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
+import com.veyra.browser.ui.theme.SearchEngineIcon
 import com.veyra.browser.ui.theme.SiteFavicon
 import com.veyra.browser.ui.theme.LiquidGlassRole
 import com.veyra.browser.ui.theme.LocalVeyraPalette
@@ -106,6 +107,7 @@ import java.util.Locale
 fun StartPageScreen(
     settings: BrowserSettings,
     isPrivate: Boolean,
+    favicons: Map<String, android.graphics.Bitmap> = emptyMap(),
     shortcuts: List<ShortcutItem>,
     frequentlyVisited: List<HistoryItem>,
     recentlyVisited: List<HistoryItem>,
@@ -377,21 +379,18 @@ fun StartPageScreen(
                                 .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Search Engine Selector Badge
+                            // Search Engine Selector Badge with recognizable Engine Icon
                             Box {
-                                Box(
+                                Row(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(Color.Black.copy(alpha = 0.42f))
                                         .border(1.dp, palette.accentPrimary.copy(alpha = 0.55f), CircleShape)
                                         .clickable { engineMenuExpanded = true }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = settings.activeSearchEngine.badge,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = palette.accentPrimary
-                                    )
+                                    SearchEngineIcon(engine = settings.activeSearchEngine, size = 20.dp)
                                 }
                                 DropdownMenu(
                                     expanded = engineMenuExpanded,
@@ -399,7 +398,8 @@ fun StartPageScreen(
                                 ) {
                                     settings.allSearchEngines.forEach { eng ->
                                         DropdownMenuItem(
-                                            text = { Text("${eng.name} (${eng.badge})") },
+                                            leadingIcon = { SearchEngineIcon(engine = eng, size = 20.dp) },
+                                            text = { Text(eng.name) },
                                             onClick = {
                                                 engineMenuExpanded = false
                                                 onSelectSearchEngine(eng)
@@ -503,11 +503,13 @@ fun StartPageScreen(
                                         .padding(horizontal = 14.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.History,
-                                        contentDescription = null,
-                                        tint = palette.accentPrimary,
-                                        modifier = Modifier.size(17.dp)
+                                    SiteFavicon(
+                                        url = h.url,
+                                        title = h.title,
+                                        faviconUrl = h.faviconUrl,
+                                        cachedBitmap = favicons[VeyraNative.extractHost(h.url)],
+                                        size = 22.dp,
+                                        cornerRadius = 6.dp
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -539,11 +541,9 @@ fun StartPageScreen(
                                         .padding(horizontal = 14.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        tint = palette.textSecondary,
-                                        modifier = Modifier.size(17.dp)
+                                    SearchEngineIcon(
+                                        engine = settings.activeSearchEngine,
+                                        size = 18.dp
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(
@@ -630,6 +630,7 @@ fun StartPageScreen(
                                                     url = item.url,
                                                     title = item.title,
                                                     faviconUrl = item.faviconUrl,
+                                                    cachedBitmap = favicons[VeyraNative.extractHost(item.url)],
                                                     size = 40.dp,
                                                     cornerRadius = 12.dp,
                                                     accentOverride = Color(item.colorHex)
@@ -785,6 +786,7 @@ fun StartPageScreen(
                                                 url = bm.url,
                                                 title = bm.title,
                                                 faviconUrl = bm.faviconUrl,
+                                                cachedBitmap = favicons[VeyraNative.extractHost(bm.url)],
                                                 size = 18.dp,
                                                 cornerRadius = 5.dp
                                             )
@@ -819,6 +821,7 @@ fun StartPageScreen(
                                                 url = entry.url,
                                                 title = entry.title,
                                                 faviconUrl = entry.faviconUrl,
+                                                cachedBitmap = favicons[VeyraNative.extractHost(entry.url)],
                                                 size = 18.dp,
                                                 cornerRadius = 5.dp
                                             )
@@ -859,6 +862,7 @@ fun StartPageScreen(
                                                 url = entry.url,
                                                 title = entry.title,
                                                 faviconUrl = entry.faviconUrl,
+                                                cachedBitmap = favicons[VeyraNative.extractHost(entry.url)],
                                                 size = 28.dp,
                                                 cornerRadius = 8.dp
                                             )

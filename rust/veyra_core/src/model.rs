@@ -181,6 +181,8 @@ pub struct SearchEngine {
     pub search_url_template: String,
     pub suggest_url_template: Option<String>,
     pub badge: String,
+    pub icon_url: Option<String>,
+    pub custom_icon_uri: Option<String>,
     pub is_custom: bool,
 }
 
@@ -192,6 +194,8 @@ impl Default for SearchEngine {
             search_url_template: "https://duckduckgo.com/?q=%s".to_string(),
             suggest_url_template: Some("https://duckduckgo.com/ac/?q=%s&type=list".to_string()),
             badge: "D".to_string(),
+            icon_url: Some("https://duckduckgo.com/favicon.ico".to_string()),
+            custom_icon_uri: None,
             is_custom: false,
         }
     }
@@ -206,6 +210,8 @@ impl SearchEngine {
                 search_url_template: "https://duckduckgo.com/?q=%s".into(),
                 suggest_url_template: Some("https://duckduckgo.com/ac/?q=%s&type=list".into()),
                 badge: "D".into(),
+                icon_url: Some("https://duckduckgo.com/favicon.ico".into()),
+                custom_icon_uri: None,
                 is_custom: false,
             },
             SearchEngine {
@@ -214,6 +220,8 @@ impl SearchEngine {
                 search_url_template: "https://www.google.com/search?q=%s".into(),
                 suggest_url_template: Some("https://suggestqueries.google.com/complete/search?client=firefox&q=%s".into()),
                 badge: "G".into(),
+                icon_url: Some("https://www.google.com/favicon.ico".into()),
+                custom_icon_uri: None,
                 is_custom: false,
             },
             SearchEngine {
@@ -222,14 +230,18 @@ impl SearchEngine {
                 search_url_template: "https://search.brave.com/search?q=%s".into(),
                 suggest_url_template: Some("https://search.brave.com/api/suggest?q=%s".into()),
                 badge: "B".into(),
+                icon_url: Some("https://brave.com/static-assets/images/brave-favicon.png".into()),
+                custom_icon_uri: None,
                 is_custom: false,
             },
             SearchEngine {
-                id: "startpage".into(),
-                name: "Startpage".into(),
-                search_url_template: "https://www.startpage.com/do/dsearch?query=%s".into(),
+                id: "bing".into(),
+                name: "Microsoft Bing".into(),
+                search_url_template: "https://www.bing.com/search?q=%s".into(),
                 suggest_url_template: None,
-                badge: "SP".into(),
+                badge: "Bi".into(),
+                icon_url: Some("https://www.bing.com/sa/simg/favicon-trans-bg-blue-mg.ico".into()),
+                custom_icon_uri: None,
                 is_custom: false,
             },
             SearchEngine {
@@ -238,14 +250,38 @@ impl SearchEngine {
                 search_url_template: "https://www.ecosia.org/search?q=%s".into(),
                 suggest_url_template: None,
                 badge: "E".into(),
+                icon_url: Some("https://www.ecosia.org/static/icons/favicon.ico".into()),
+                custom_icon_uri: None,
                 is_custom: false,
             },
             SearchEngine {
-                id: "bing".into(),
-                name: "Bing".into(),
-                search_url_template: "https://www.bing.com/search?q=%s".into(),
+                id: "yahoo".into(),
+                name: "Yahoo".into(),
+                search_url_template: "https://search.yahoo.com/search?p=%s".into(),
                 suggest_url_template: None,
-                badge: "Bi".into(),
+                badge: "Y".into(),
+                icon_url: Some("https://search.yahoo.com/favicon.ico".into()),
+                custom_icon_uri: None,
+                is_custom: false,
+            },
+            SearchEngine {
+                id: "startpage".into(),
+                name: "Startpage".into(),
+                search_url_template: "https://www.startpage.com/do/dsearch?query=%s".into(),
+                suggest_url_template: None,
+                badge: "SP".into(),
+                icon_url: Some("https://www.startpage.com/sp/cdn/favicons/favicon-32x32-default.png".into()),
+                custom_icon_uri: None,
+                is_custom: false,
+            },
+            SearchEngine {
+                id: "qwant".into(),
+                name: "Qwant".into(),
+                search_url_template: "https://www.qwant.com/?q=%s".into(),
+                suggest_url_template: None,
+                badge: "Q".into(),
+                icon_url: Some("https://www.qwant.com/favicon-32x32.png".into()),
+                custom_icon_uri: None,
                 is_custom: false,
             },
         ]
@@ -296,6 +332,12 @@ pub struct BrowserSettings {
     pub glass_intensity: f32,
     pub glass_refraction_strength: f32,
     pub glass_blur_enabled: bool,
+    pub liquid_glass_enabled: bool,
+    pub auto_favicons_enabled: bool,
+    pub fallback_icon_style: String,
+    pub favicon_cache_ttl_hours: u32,
+    pub developer_mode_extensions: bool,
+    pub active_extension_profile_id: String,
     pub address_bar_position: AddressBarPosition,
     pub compact_toolbar: bool,
     pub show_sidebar_button: bool,
@@ -358,6 +400,12 @@ impl Default for BrowserSettings {
             glass_intensity: 0.84,
             glass_refraction_strength: 0.72,
             glass_blur_enabled: true,
+            liquid_glass_enabled: true,
+            auto_favicons_enabled: true,
+            fallback_icon_style: "rounded_square".into(),
+            favicon_cache_ttl_hours: 168,
+            developer_mode_extensions: false,
+            active_extension_profile_id: "prof_default".into(),
             address_bar_position: AddressBarPosition::Bottom,
             compact_toolbar: false,
             show_sidebar_button: true,
@@ -487,11 +535,20 @@ pub struct BrowserExtension {
     pub author: String,
     pub description: String,
     pub version: String,
-    pub rating: f32,
+    pub latest_version: Option<String>,
+    pub update_notes: String,
+    pub verified: bool,
     pub category: String,
+    pub featured: bool,
+    pub popular: bool,
+    pub recently_added: bool,
     pub installed: bool,
     pub enabled: bool,
     pub host_pattern: String,
+    pub allowed_hosts: Vec<String>,
+    pub permissions: Vec<String>,
+    pub privacy_note: String,
+    pub icon_key: String,
     pub content_js: String,
     pub content_css: String,
 }
@@ -504,15 +561,55 @@ impl Default for BrowserExtension {
             author: String::new(),
             description: String::new(),
             version: "1.0.0".into(),
-            rating: 4.8,
-            category: "Utility".into(),
+            latest_version: None,
+            update_notes: String::new(),
+            verified: false,
+            category: "Productivity".into(),
+            featured: false,
+            popular: false,
+            recently_added: false,
             installed: false,
             enabled: false,
             host_pattern: "*".into(),
+            allowed_hosts: Vec::new(),
+            permissions: vec!["Run scoped CSS/JS content script".into()],
+            privacy_note: "Executes locally inside sandboxed WebView. No external telemetry.".into(),
+            icon_key: "Extension".into(),
             content_js: String::new(),
             content_css: String::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExtensionProfile {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub enabled_extension_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExtensionExecutionLog {
+    pub id: u64,
+    pub extension_id: String,
+    pub extension_name: String,
+    pub host: String,
+    pub status: String,
+    pub message: String,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FaviconEntry {
+    pub host: String,
+    pub icon_url: String,
+    pub local_path: Option<String>,
+    pub is_custom: bool,
+    pub updated_at_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

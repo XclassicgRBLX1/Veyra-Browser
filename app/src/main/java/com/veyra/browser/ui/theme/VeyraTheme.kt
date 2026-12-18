@@ -41,6 +41,9 @@ data class VeyraPalette(
     val privateAccent: Color,
     val glassIntensity: Float,
     val glassBlurEnabled: Boolean,
+    val liquidGlassEnabled: Boolean,
+    val fallbackIconStyle: String,
+    val autoFaviconsEnabled: Boolean,
     val reducedMotion: Boolean,
     val glassBundle: ThemeGlassBundle
 )
@@ -67,6 +70,9 @@ val LocalVeyraPalette = staticCompositionLocalOf {
         privateAccent = Color(0xFFA77BFF),
         glassIntensity = 0.84f,
         glassBlurEnabled = true,
+        liquidGlassEnabled = true,
+        fallbackIconStyle = "rounded_square",
+        autoFaviconsEnabled = true,
         reducedMotion = false,
         glassBundle = ThemeGlassBundle()
     )
@@ -123,7 +129,10 @@ fun VeyraTheme(
             warning = Color(0xFFFFB84D),
             privateAccent = Color(0xFFB37CFF),
             glassIntensity = settings.glassIntensity,
-            glassBlurEnabled = settings.glassBlurEnabled,
+            glassBlurEnabled = settings.glassBlurEnabled && settings.liquidGlassEnabled,
+            liquidGlassEnabled = settings.liquidGlassEnabled,
+            fallbackIconStyle = settings.fallbackIconStyle,
+            autoFaviconsEnabled = settings.autoFaviconsEnabled,
             reducedMotion = settings.reducedMotion,
             glassBundle = glassBundle
         )
@@ -148,7 +157,10 @@ fun VeyraTheme(
             warning = Color(0xFFD97706),
             privateAccent = Color(0xFF7C3AED),
             glassIntensity = settings.glassIntensity,
-            glassBlurEnabled = settings.glassBlurEnabled,
+            glassBlurEnabled = settings.glassBlurEnabled && settings.liquidGlassEnabled,
+            liquidGlassEnabled = settings.liquidGlassEnabled,
+            fallbackIconStyle = settings.fallbackIconStyle,
+            autoFaviconsEnabled = settings.autoFaviconsEnabled,
             reducedMotion = settings.reducedMotion,
             glassBundle = glassBundle
         )

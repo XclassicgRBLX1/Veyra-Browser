@@ -35,11 +35,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,7 +67,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.veyra.browser.rust.AddressBarPosition
-import com.veyra.browser.rust.BrowserExtension
 import com.veyra.browser.rust.BrowserSettings
 import com.veyra.browser.rust.CustomThemePreset
 import com.veyra.browser.rust.QrMatrix
@@ -83,136 +80,7 @@ import com.veyra.browser.ui.theme.SiteFavicon
 import java.io.File
 import java.io.FileOutputStream
 
-// 1. Extension Support & Manager (inspired by Image 4)
-@Composable
-fun ExtensionsScreen(
-    extensions: List<BrowserExtension>,
-    onInstall: (String) -> Unit,
-    onToggle: (String) -> Unit,
-    onUninstall: (String) -> Unit,
-    onAddCustom: (name: String, desc: String, host: String, js: String, css: String) -> Unit,
-    onClose: () -> Unit
-) {
-    val palette = LocalVeyraPalette.current
-    var showCustomDialog by remember { mutableStateOf(false) }
-
-    PanelScaffold(
-        title = "Extensions",
-        onClose = onClose,
-        actions = {
-            IconButton(onClick = { showCustomDialog = true }) {
-                Icon(Icons.Rounded.Add, contentDescription = "Add Userscript Extension", tint = palette.accentPrimary)
-            }
-        }
-    ) {
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            item {
-                Text(
-                    text = "Extensions execute real CSS & JS content scripts inside WebView pages.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textSecondary
-                )
-            }
-
-            items(extensions, key = { it.id }) { ext ->
-                LiquidGlassBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
-                    elevated = ext.installed && ext.enabled,
-                    accentGlow = ext.installed && ext.enabled
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(palette.accentPrimary.copy(alpha = 0.22f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Extension, contentDescription = null, tint = palette.accentPrimary)
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(ext.name, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                                Text(
-                                    text = "${ext.author} · v${ext.version} · ★ ${ext.rating}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.textMuted
-                                )
-                            }
-                            if (!ext.installed) {
-                                AdaptivePrimaryButton(
-                                    label = "Get",
-                                    onClick = { onInstall(ext.id) },
-                                    cornerRadius = 14.dp
-                                )
-                            } else {
-                                Switch(checked = ext.enabled, onCheckedChange = { onToggle(ext.id) })
-                            }
-                        }
-                        Text(ext.description, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
-                        if (ext.installed) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Hosts: ${ext.hostPattern}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.accentSecondary
-                                )
-                                Text(
-                                    text = "Remove",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = palette.danger,
-                                    modifier = Modifier.clickable { onUninstall(ext.id) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showCustomDialog) {
-        var name by remember { mutableStateOf("") }
-        var host by remember { mutableStateOf("*") }
-        var css by remember { mutableStateOf("") }
-        var js by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showCustomDialog = false },
-            title = { Text("Install Custom Extension") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Extension Name") }, singleLine = true)
-                    OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Host pattern (* or domain.com)") }, singleLine = true)
-                    OutlinedTextField(value = css, onValueChange = { css = it }, label = { Text("Content CSS (optional)") }, maxLines = 3)
-                    OutlinedTextField(value = js, onValueChange = { js = it }, label = { Text("Content JS (optional)") }, maxLines = 3)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (name.isNotBlank()) {
-                        onAddCustom(name, "Custom user extension", host, js, css)
-                        showCustomDialog = false
-                    }
-                }) { Text("Install") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
-}
-
-// 2. Theme Studio ("Look & Feel", inspired by Image 6)
+// 1. Theme Studio ("Look & Feel")
 private val STUDIO_PALETTES = listOf(
     0xFFD95BFFL to 0xFF6B8CFFL,
     0xFF7BE838L to 0xFF22D3EEL,
@@ -316,6 +184,13 @@ fun ThemeStudioScreen(
                 LiquidGlassBox(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Toolbar & Liquid Glass Tuning", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Enable Liquid Glass UI", color = palette.textPrimary)
+                                Text("Turn off for flat solid high-performance surfaces", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                            }
+                            Switch(checked = settings.liquidGlassEnabled, onCheckedChange = { v -> onUpdateSettings { it.copy(liquidGlassEnabled = v) } })
+                        }
                         SliderControl("Glass Density", "${(settings.glassIntensity * 100).toInt()}%", settings.glassIntensity, 0.35f..1f) { v ->
                             onUpdateSettings { it.copy(glassIntensity = v) }
                         }
@@ -445,6 +320,7 @@ fun ThemeStudioScreen(
 @Composable
 fun ReadingListScreen(
     items: List<ReadingListItem>,
+    favicons: Map<String, Bitmap> = emptyMap(),
     onAddActivePage: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onToggleRead: (Long) -> Unit,
@@ -478,6 +354,7 @@ fun ReadingListScreen(
                             url = item.url,
                             title = item.title,
                             faviconUrl = item.faviconUrl,
+                            cachedBitmap = favicons[VeyraNative.extractHost(item.url)],
                             size = 28.dp,
                             cornerRadius = 8.dp
                         )

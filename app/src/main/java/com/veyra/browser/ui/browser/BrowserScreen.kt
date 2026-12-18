@@ -122,6 +122,7 @@ import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LiquidGlassRole
 import com.veyra.browser.ui.theme.LiquidLoadingBar
 import com.veyra.browser.ui.theme.LocalVeyraPalette
+import com.veyra.browser.ui.theme.SearchEngineIcon
 import com.veyra.browser.ui.theme.SiteFavicon
 import kotlinx.coroutines.delay
 
@@ -557,7 +558,7 @@ fun BrowserScreen(
                                     .padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                                SearchEngineIcon(engine = settings.activeSearchEngine, size = 18.dp)
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(sug, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -688,6 +689,7 @@ fun BrowserScreen(
                             "passwords" -> vm.setActivePanel(ActivePanel.PASSWORDS)
                             "theme_studio" -> vm.setActivePanel(ActivePanel.THEME_STUDIO)
                             "backgrounds" -> vm.setActivePanel(ActivePanel.BACKGROUND_CUSTOMIZER)
+                            "liquid_glass_toggle" -> vm.toggleLiquidGlass()
                             "dark_reader_toggle" -> vm.toggleDarkReaderExtension()
                             "fullscreen" -> vm.toggleFullscreen()
                             "share" -> if (focusedTab.url.isNotBlank()) {
@@ -834,6 +836,7 @@ fun BrowserScreen(
                     tabs = snap.workspaceTabs,
                     activeTabId = focusedTab.id,
                     thumbnails = thumbnails,
+                    favicons = favicons,
                     closedTabs = snap.closedTabs,
                     layoutStyle = settings.tabLayoutStyle,
                     confirmCloseAll = settings.confirmCloseAllTabs,
@@ -849,6 +852,7 @@ fun BrowserScreen(
 
                 ActivePanel.BOOKMARKS -> BookmarksScreen(
                     bookmarks = snap.bookmarks,
+                    favicons = favicons,
                     onOpenUrl = { url -> vm.setActivePanel(ActivePanel.NONE); vm.navigateTo(url) },
                     onAddBookmark = vm::addBookmark,
                     onDeleteBookmark = { bm -> vm.deleteBookmark(bm.id) },
@@ -860,6 +864,7 @@ fun BrowserScreen(
 
                 ActivePanel.HISTORY -> HistoryScreen(
                     history = snap.history,
+                    favicons = favicons,
                     onOpenUrl = { url -> vm.setActivePanel(ActivePanel.NONE); vm.navigateTo(url) },
                     onDeleteItem = { item -> vm.deleteHistoryItem(item.id) },
                     onClearHistory = vm::clearHistorySince,
@@ -868,6 +873,7 @@ fun BrowserScreen(
 
                 ActivePanel.DOWNLOADS -> DownloadsScreen(
                     downloads = snap.downloads,
+                    favicons = favicons,
                     onStartManualDownload = vm::startManualDownload,
                     onPauseDownload = vm.downloadManager::pauseDownload,
                     onResumeDownload = vm.downloadManager::resumeDownload,
@@ -913,15 +919,32 @@ fun BrowserScreen(
 
                 ActivePanel.EXTENSIONS -> ExtensionsScreen(
                     extensions = snap.extensions,
+                    profiles = snap.extensionProfiles,
+                    activeProfileId = settings.activeExtensionProfileId,
+                    logs = snap.extensionLogs,
+                    developerMode = settings.developerModeExtensions,
+                    onSetDeveloperMode = { en -> vm.updateSettings { it.copy(developerModeExtensions = en) } },
                     onInstall = vm::installExtension,
                     onToggle = vm::toggleExtension,
                     onUninstall = vm::uninstallExtension,
+                    onUpdateExtension = vm::updateExtension,
+                    onUpdateAllExtensions = vm::updateAllExtensions,
+                    onSetExtensionHosts = vm::setExtensionHosts,
+                    onApplyProfile = vm::applyExtensionProfile,
+                    onCreateProfile = vm::createExtensionProfile,
+                    onDeleteProfile = vm::deleteExtensionProfile,
+                    onClearLogs = vm::clearExtensionLogs,
+                    onExportExtensionsJson = vm::exportExtensionsJson,
+                    onImportExtensionsJson = vm::importExtensionsJson,
+                    onImportExtensionZip = vm::parseAndInstallExtensionZip,
                     onAddCustom = vm::addCustomExtension,
+                    onToast = vm::showToast,
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
                 )
 
                 ActivePanel.READING_LIST -> ReadingListScreen(
                     items = snap.readingList,
+                    favicons = favicons,
                     onAddActivePage = vm::addActiveToReadingList,
                     onOpenUrl = { url -> vm.setActivePanel(ActivePanel.NONE); vm.navigateTo(url) },
                     onToggleRead = vm::toggleReadingListRead,
@@ -949,9 +972,15 @@ fun BrowserScreen(
                     settings = settings,
                     sitePermissions = snap.sitePermissions,
                     hasLastSession = snap.lastSessionUrls.isNotEmpty(),
+                    faviconCacheCount = snap.faviconCache.size,
                     onUpdateSettings = vm::updateSettings,
                     onAddCustomSearchEngine = vm::addCustomSearchEngine,
                     onDeleteCustomSearchEngine = vm::deleteCustomSearchEngine,
+                    onImportEngineIcon = vm::importCustomSearchEngineIcon,
+                    onAutoFetchEngineIcon = vm::autoFetchSearchEngineIcon,
+                    onResetEngineIcon = vm::resetCustomSearchEngineIcon,
+                    onRefreshFavicons = vm::refreshAllFavicons,
+                    onClearFaviconCache = vm::clearFaviconCache,
                     onOpenPanel = vm::setActivePanel,
                     onDeleteSitePermission = { perm -> vm.deleteSitePermission(perm.origin) },
                     onClearData = vm::clearAllBrowsingData,
@@ -1080,9 +1109,11 @@ private fun TabViewportPane(
             .clickable(enabled = snap.splitScreen.enabled) { onFocusPane() }
     ) {
         if (tab.isStartPage) {
+            val favMap by vm.favicons.collectAsState()
             StartPageScreen(
                 settings = snap.settings,
                 isPrivate = tab.isPrivate,
+                favicons = favMap,
                 shortcuts = snap.shortcuts,
                 frequentlyVisited = snap.frequentlyVisited,
                 recentlyVisited = snap.recentlyVisited,

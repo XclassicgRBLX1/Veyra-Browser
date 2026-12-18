@@ -13,6 +13,7 @@ import android.webkit.WebChromeClient
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.veyra.browser.engine.AutofillScripts
+import com.veyra.browser.engine.FaviconCacheManager
 import com.veyra.browser.engine.PageTranslator
 import com.veyra.browser.engine.ReaderModeExtractor
 import com.veyra.browser.engine.VeyraDownloadManager
@@ -52,6 +53,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.zip.ZipInputStream
 
 enum class ActivePanel {
     NONE,
@@ -98,6 +100,7 @@ data class FindInPageState(
 class BrowserViewModel(application: Application) : AndroidViewModel(application), WebViewCallbacks {
 
     private val app = application
+    val faviconCache = FaviconCacheManager(application)
     val webViewPool = VeyraWebViewPool(application, this)
     val downloadManager = VeyraDownloadManager(
         context = application,
@@ -196,6 +199,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         refreshBackgroundPalette(_snapshot.value.settings.background)
         if (_snapshot.value.settings.widgets.showWeather) {
             refreshWeather(_snapshot.value.settings.widgets.weatherCity)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = buildMap {
+                _snapshot.value.faviconCache.take(64).forEach { entry ->
+                    faviconCache.getDiskOrMemoryBitmap(entry.host)?.let { put(entry.host, it) }
+                }
+            }
+            if (loaded.isNotEmpty()) {
+                _favicons.update { loaded + it }
+            }
         }
     }
 
@@ -348,21 +361,202 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setSplitRatio(ratio: Float) { dispatchRust("set_split_ratio", mapOf("ratio" to JsonPrimitive(ratio))) }
     fun setFocusedSplitPane(pane: Int) { dispatchRust("set_focused_split_pane", mapOf("pane" to JsonPrimitive(pane))) }
 
-    // --- Extensions ---
+    // --- Extensions Ecosystem ---
     fun installExtension(id: String) { dispatchRust("install_extension", mapOf("id" to JsonPrimitive(id))) }
     fun toggleExtension(id: String) { dispatchRust("toggle_extension", mapOf("id" to JsonPrimitive(id))) }
     fun uninstallExtension(id: String) { dispatchRust("uninstall_extension", mapOf("id" to JsonPrimitive(id))) }
-    fun addCustomExtension(name: String, desc: String, host: String, js: String, css: String) {
+    fun updateExtension(id: String) { dispatchRust("update_extension", mapOf("id" to JsonPrimitive(id))) }
+    fun updateAllExtensions() { dispatchRust("update_all_extensions") }
+    fun setExtensionHosts(id: String, hostPattern: String, allowedHosts: List<String>) {
+        dispatchRust(
+            "set_extension_hosts",
+            mapOf(
+                "id" to JsonPrimitive(id),
+                "host_pattern" to JsonPrimitive(hostPattern),
+                "allowed_hosts" to VeyraNative.json.encodeToJsonElement(allowedHosts)
+            )
+        )
+    }
+    fun applyExtensionProfile(id: String) { dispatchRust("apply_extension_profile", mapOf("id" to JsonPrimitive(id))) }
+    fun createExtensionProfile(name: String, description: String = "") {
+        dispatchRust("create_extension_profile", mapOf("name" to JsonPrimitive(name), "description" to JsonPrimitive(description)))
+    }
+    fun deleteExtensionProfile(id: String) { dispatchRust("delete_extension_profile", mapOf("id" to JsonPrimitive(id))) }
+    fun clearExtensionLogs() { dispatchRust("clear_extension_logs") }
+    fun exportExtensionsJson(): String = VeyraNative.exportExtensionsJson()
+    fun importExtensionsJson(json: String) {
+        dispatchRust("import_extensions_json", mapOf("json" to JsonPrimitive(json)))
+    }
+    fun addCustomExtension(
+        name: String,
+        desc: String,
+        host: String,
+        js: String,
+        css: String,
+        category: String = "Developer Tools"
+    ) {
         dispatchRust(
             "add_custom_extension",
             mapOf(
                 "name" to JsonPrimitive(name),
                 "description" to JsonPrimitive(desc),
+                "category" to JsonPrimitive(category),
                 "host_pattern" to JsonPrimitive(host),
                 "content_js" to JsonPrimitive(js),
                 "content_css" to JsonPrimitive(css)
             )
         )
+    }
+
+    fun parseAndInstallExtensionZip(uri: Uri, onResult: (ok: Boolean, message: String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val outcome = runCatching {
+                var manifestName = ""
+                var manifestDesc = ""
+                var manifestHost = "*"
+                val jsBuf = StringBuilder()
+                val cssBuf = StringBuilder()
+                app.contentResolver.openInputStream(uri)?.use { stream ->
+                    ZipInputStream(stream).use { zis ->
+                        var entry = zis.nextEntry
+                        var entriesRead = 0
+                        while (entry != null && entriesRead < 40) {
+                            entriesRead++
+                            if (!entry.isDirectory && !entry.name.contains("..")) {
+                                val text = zis.readBytes().take(65_536).toByteArray().decodeToString()
+                                val lower = entry.name.lowercase()
+                                when {
+                                    lower.endsWith("manifest.json") -> {
+                                        runCatching {
+                                            val obj = JSONObject(text)
+                                            manifestName = obj.optString("name", manifestName)
+                                            manifestDesc = obj.optString("description", manifestDesc)
+                                            val cs = obj.optJSONArray("content_scripts")?.optJSONObject(0)
+                                            val matches = cs?.optJSONArray("matches")?.optString(0)
+                                            if (!matches.isNullOrBlank()) manifestHost = matches
+                                        }
+                                    }
+                                    lower.endsWith(".js") -> jsBuf.appendLine(text)
+                                    lower.endsWith(".css") -> cssBuf.appendLine(text)
+                                }
+                            }
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                        }
+                    }
+                }
+                val finalName = manifestName.ifBlank { "ZIP Extension" }
+                val jsStr = jsBuf.toString().trim()
+                val cssStr = cssBuf.toString().trim()
+                if (jsStr.isEmpty() && cssStr.isEmpty()) {
+                    false to "ZIP archive contains no .js or .css content scripts"
+                } else {
+                    withContext(Dispatchers.Main) {
+                        addCustomExtension(
+                            name = finalName,
+                            desc = manifestDesc.ifBlank { "Imported from extension ZIP package" },
+                            host = manifestHost,
+                            js = jsStr,
+                            css = cssStr,
+                            category = "Developer Tools"
+                        )
+                    }
+                    true to "Installed \"$finalName\" from ZIP"
+                }
+            }.getOrElse { err -> false to "ZIP import failed: ${err.message}" }
+            withContext(Dispatchers.Main) { onResult(outcome.first, outcome.second) }
+        }
+    }
+
+    // --- Liquid Glass & Favicons ---
+    fun toggleLiquidGlass() {
+        val next = !_snapshot.value.settings.liquidGlassEnabled
+        updateSettings { it.copy(liquidGlassEnabled = next) }
+        showToast(if (next) "Liquid Glass enabled" else "Liquid Glass disabled (Solid UI)")
+    }
+
+    fun clearFaviconCache() {
+        val customPaths = _snapshot.value.faviconCache
+            .filter { it.isCustom }
+            .mapNotNull { it.localPath }
+            .toSet()
+        faviconCache.clearDiskAndMemory(customPaths)
+        _favicons.value = emptyMap()
+        dispatchRust("clear_favicon_cache")
+    }
+
+    fun refreshAllFavicons() {
+        dispatchRust("refresh_all_favicons")
+        val snap = _snapshot.value
+        val urlsToFetch = (snap.shortcuts.map { it.url } + snap.bookmarks.map { it.url }).distinct().take(24)
+        viewModelScope.launch(Dispatchers.IO) {
+            urlsToFetch.forEach { url ->
+                val host = VeyraNative.extractHost(url)
+                if (host.isNotBlank()) {
+                    val scheme = if (url.startsWith("http://")) "http" else "https"
+                    val iconUrl = "$scheme://$host/favicon.ico"
+                    val localPath = faviconCache.fetchAndCacheIcon(host, iconUrl, null, 0)
+                    if (localPath != null) {
+                        val bmp = faviconCache.getDiskOrMemoryBitmap(host)
+                        withContext(Dispatchers.Main) {
+                            if (bmp != null) _favicons.update { it + (host to bmp) }
+                            dispatchRust(
+                                "upsert_favicon_entry",
+                                mapOf(
+                                    "host" to JsonPrimitive(host),
+                                    "icon_url" to JsonPrimitive(iconUrl),
+                                    "local_path" to JsonPrimitive(localPath),
+                                    "is_custom" to JsonPrimitive(false)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun importCustomSearchEngineIcon(engineId: String, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes = runCatching {
+                app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull() ?: return@launch
+            val savedPath = faviconCache.saveCustomIconFromStream(engineId, bytes) ?: return@launch
+            withContext(Dispatchers.Main) {
+                dispatchRust(
+                    "set_custom_engine_icon",
+                    mapOf(
+                        "id" to JsonPrimitive(engineId),
+                        "icon_url" to JsonNull,
+                        "custom_icon_uri" to JsonPrimitive(savedPath)
+                    )
+                )
+            }
+        }
+    }
+
+    fun autoFetchSearchEngineIcon(engine: SearchEngine) {
+        val host = VeyraNative.extractHost(engine.searchUrlTemplate)
+        if (host.isBlank()) return
+        val scheme = if (engine.searchUrlTemplate.startsWith("http://")) "http" else "https"
+        val candidate = "$scheme://$host/favicon.ico"
+        viewModelScope.launch(Dispatchers.IO) {
+            val local = faviconCache.fetchAndCacheIcon("engine_${engine.id}", candidate, null, 0)
+            withContext(Dispatchers.Main) {
+                dispatchRust(
+                    "set_custom_engine_icon",
+                    mapOf(
+                        "id" to JsonPrimitive(engine.id),
+                        "icon_url" to JsonPrimitive(candidate),
+                        "custom_icon_uri" to (local?.let { JsonPrimitive(it) } ?: JsonNull)
+                    )
+                )
+            }
+        }
+    }
+
+    fun resetCustomSearchEngineIcon(engineId: String) {
+        dispatchRust("reset_custom_engine_icon", mapOf("id" to JsonPrimitive(engineId)))
     }
 
     // --- Theme Studio ---
@@ -925,15 +1119,83 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onFaviconBitmapReceived(tabId: String, url: String, bitmap: Bitmap) {
+        if (!_snapshot.value.settings.autoFaviconsEnabled) return
         val host = VeyraNative.extractHost(url)
         if (host.isBlank()) return
         val tab = _snapshot.value.tabs.firstOrNull { it.id == tabId }
         if (tab?.isPrivate == true) return
         _favicons.update { current ->
-            val trimmed = if (current.size > 60) {
+            val trimmed = if (current.size > 80) {
                 current.entries.drop(10).associate { it.key to it.value }
             } else current
             trimmed + (host to bitmap)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedPath = faviconCache.saveReceivedBitmap(host, bitmap)
+            if (savedPath != null) {
+                val scheme = if (url.startsWith("http://")) "http" else "https"
+                withContext(Dispatchers.Main) {
+                    dispatchRust(
+                        "upsert_favicon_entry",
+                        mapOf(
+                            "host" to JsonPrimitive(host),
+                            "icon_url" to JsonPrimitive(tab?.faviconUrl ?: "$scheme://$host/favicon.ico"),
+                            "local_path" to JsonPrimitive(savedPath),
+                            "is_custom" to JsonPrimitive(false)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onFaviconUrlDiscovered(tabId: String, url: String, iconUrl: String) {
+        if (!_snapshot.value.settings.autoFaviconsEnabled) return
+        val host = VeyraNative.extractHost(url)
+        if (host.isBlank()) return
+        val tab = _snapshot.value.tabs.firstOrNull { it.id == tabId }
+        if (tab?.isPrivate == true) return
+        val snap = _snapshot.value
+        val existing = snap.faviconCache.firstOrNull { it.host == host }
+        val ttl = snap.settings.faviconCacheTtlHours
+        viewModelScope.launch(Dispatchers.IO) {
+            val localPath = faviconCache.fetchAndCacheIcon(host, iconUrl, existing, ttl)
+            val cachedBmp = faviconCache.getDiskOrMemoryBitmap(host)
+            withContext(Dispatchers.Main) {
+                if (cachedBmp != null) {
+                    _favicons.update { it + (host to cachedBmp) }
+                }
+                dispatchRust(
+                    "upsert_favicon_entry",
+                    mapOf(
+                        "host" to JsonPrimitive(host),
+                        "icon_url" to JsonPrimitive(iconUrl),
+                        "local_path" to (localPath?.let { JsonPrimitive(it) } ?: JsonNull),
+                        "is_custom" to JsonPrimitive(false)
+                    )
+                )
+            }
+        }
+    }
+
+    override fun onExtensionExecutionResults(pageUrl: String, jsonResult: String) {
+        val host = VeyraNative.extractHost(pageUrl).ifBlank { pageUrl }
+        val unquoted = VeyraWebViewPool.unquoteJsString(jsonResult)
+        runCatching {
+            val arr = JSONArray(unquoted)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                dispatchRust(
+                    "log_extension_execution",
+                    mapOf(
+                        "extension_id" to JsonPrimitive(obj.optString("id")),
+                        "extension_name" to JsonPrimitive(obj.optString("name")),
+                        "host" to JsonPrimitive(host),
+                        "status" to JsonPrimitive(obj.optString("status", "Applied")),
+                        "message" to JsonPrimitive(obj.optString("message", "OK"))
+                    )
+                )
+            }
         }
     }
 

@@ -11,6 +11,9 @@ import com.veyra.browser.rust.CustomCommandShortcut
 import com.veyra.browser.rust.CustomThemePreset
 import com.veyra.browser.rust.DownloadItem
 import com.veyra.browser.rust.DownloadStatus
+import com.veyra.browser.rust.ExtensionExecutionLog
+import com.veyra.browser.rust.ExtensionProfile
+import com.veyra.browser.rust.FaviconEntry
 import com.veyra.browser.rust.QuickNote
 import com.veyra.browser.rust.ReadingListItem
 import com.veyra.browser.rust.SearchEngine
@@ -40,7 +43,10 @@ class RustBridgeAndParserTest {
             customSearchEngines = listOf(custom),
             defaultZoomPercent = 120,
             maxConcurrentDownloads = 4,
-            customCornerRadiusDp = 22f
+            customCornerRadiusDp = 22f,
+            liquidGlassEnabled = false,
+            autoFaviconsEnabled = false,
+            fallbackIconStyle = "crystal"
         )
         val encoded = VeyraNative.json.encodeToString(original)
         val decoded = VeyraNative.json.decodeFromString<BrowserSettings>(encoded)
@@ -48,6 +54,11 @@ class RustBridgeAndParserTest {
         assertEquals(120, decoded.defaultZoomPercent)
         assertEquals(4, decoded.maxConcurrentDownloads)
         assertEquals(22f, decoded.customCornerRadiusDp, 0.01f)
+        assertEquals(false, decoded.liquidGlassEnabled)
+        assertEquals(false, decoded.autoFaviconsEnabled)
+        assertEquals("crystal", decoded.fallbackIconStyle)
+        assertTrue(decoded.allSearchEngines.any { it.id == "qwant" })
+        assertTrue(decoded.allSearchEngines.any { it.id == "yahoo" })
     }
 
     @Test
@@ -64,7 +75,10 @@ class RustBridgeAndParserTest {
         val grp = TabGroup(id = "grp_research", name = "CS Papers", category = "School", colorArgb = 0xFF10B981, workspaceId = "ws_school")
         val primaryTab = BrowserTab(id = "tab_a", title = "Primary", url = "https://example.org", workspaceId = "ws_school", groupId = "grp_research", isPinned = true)
         val secondaryTab = BrowserTab(id = "tab_b", title = "Docs", url = "https://rust-lang.org", workspaceId = "ws_school", isAppMode = true, isDesktopMode = true)
-        val ext = BrowserExtension(id = "ext_dark", name = "Dark Reader", author = "Veyra", installed = true, enabled = true, hostPattern = "*")
+        val ext = BrowserExtension(id = "ext_dark", name = "Dark Reader", author = "Veyra", installed = true, enabled = true, verified = true, hostPattern = "*", allowedHosts = listOf("docs.rs"), latestVersion = "2.5.0")
+        val extProf = ExtensionProfile(id = "prof_focus", name = "Focus", enabledExtensionIds = listOf("ext_dark"))
+        val extLog = ExtensionExecutionLog(id = 1L, extensionId = "ext_dark", extensionName = "Dark Reader", host = "docs.rs", status = "Applied", message = "OK")
+        val favEntry = FaviconEntry(host = "docs.rs", iconUrl = "https://docs.rs/favicon.ico", localPath = "/tmp/docs.png")
         val preset = CustomThemePreset(id = "preset_1", name = "Cyber Mint", primaryArgb = 0xFF22D3EE)
         val reading = ReadingListItem(id = 7L, title = "Rust Async", url = "https://rust-lang.org", isRead = false)
         val note = QuickNote(id = 9L, title = "Note", content = "Check cargo-ndk", pinned = true)
@@ -78,6 +92,9 @@ class RustBridgeAndParserTest {
             tabGroups = listOf(grp),
             splitScreen = SplitScreenState(enabled = true, secondaryTabId = "tab_b", splitRatio = 0.6f, focusedPane = 1),
             extensions = listOf(ext),
+            extensionProfiles = listOf(extProf),
+            extensionLogs = listOf(extLog),
+            faviconCache = listOf(favEntry),
             customThemes = listOf(preset),
             readingList = listOf(reading),
             quickNotes = listOf(note),
@@ -97,6 +114,11 @@ class RustBridgeAndParserTest {
         assertEquals("Applications", decoded.downloads.first().category)
         assertEquals("CS Papers", decoded.tabGroups.first().name)
         assertEquals("Dark Reader", decoded.extensions.first().name)
+        assertTrue(decoded.extensions.first().verified)
+        assertEquals("2.5.0", decoded.extensions.first().latestVersion)
+        assertEquals("Focus", decoded.extensionProfiles.first().name)
+        assertEquals("Applied", decoded.extensionLogs.first().status)
+        assertEquals("docs.rs", decoded.faviconCache.first().host)
         assertEquals("Cyber Mint", decoded.customThemes.first().name)
         assertEquals("Rust Async", decoded.readingList.first().title)
         assertTrue(decoded.quickNotes.first().pinned)

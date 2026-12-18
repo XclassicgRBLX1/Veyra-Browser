@@ -1,5 +1,6 @@
 pub mod blocker;
 pub mod extensions;
+pub mod favicon;
 pub mod liquid_glass;
 pub mod model;
 pub mod palette;
@@ -128,6 +129,33 @@ pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_getExtensionScrip
     let guard = core.lock().unwrap();
     let script = guard.build_extension_script_for_url(&url);
     to_jstring(&mut env, &script)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_exportExtensionsJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let Some(core) = CORE.get() else {
+        return to_jstring(&mut env, "[]");
+    };
+    let guard = core.lock().unwrap();
+    let json = guard.export_extensions_json();
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_computeFallbackIdentity<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    url_or_host: JString<'local>,
+    title: JString<'local>,
+) -> jstring {
+    let u = get_rust_str(&mut env, url_or_host);
+    let t = get_rust_str(&mut env, title);
+    let (monogram, argb) = favicon::compute_fallback_identity(&u, &t);
+    let out = format!("{monogram}|0x{argb:08X}");
+    to_jstring(&mut env, &out)
 }
 
 #[no_mangle]
@@ -383,6 +411,54 @@ mod tests {
         assert!(snap4.command_actions.iter().any(|a| a.id == "share" && !a.visible));
         assert_eq!(snap4.custom_command_shortcuts.len(), 1);
         assert_eq!(snap4.custom_command_shortcuts[0].payload, "https://github.com");
+
+        // Extension updates, scoped host permissions, profiles, logs & validation
+        core.dispatch(BrowserAction::ToggleExtension {
+            id: "ext_dark_reader".into(),
+        });
+        core.dispatch(BrowserAction::UpdateExtension {
+            id: "ext_dark_reader".into(),
+        });
+        core.dispatch(BrowserAction::SetExtensionHosts {
+            id: "ext_dark_reader".into(),
+            host_pattern: "docs.rs".into(),
+            allowed_hosts: vec!["docs.rs".into()],
+        });
+        let scoped_hit = core.build_extension_script_for_url("https://docs.rs/veyra");
+        let scoped_miss = core.build_extension_script_for_url("https://example.org");
+        assert!(scoped_hit.contains("ext_dark_reader"));
+        assert!(!scoped_miss.contains("ext_dark_reader"));
+
+        core.dispatch(BrowserAction::ApplyExtensionProfile {
+            id: "prof_privacy_max".into(),
+        });
+        core.dispatch(BrowserAction::LogExtensionExecution {
+            extension_id: "ext_ublock_lite".into(),
+            extension_name: "uBlock Origin Lite".into(),
+            host: "example.com".into(),
+            status: "Applied".into(),
+            message: "OK".into(),
+        });
+        assert!(favicon::validate_favicon_url("https://github.com/favicon.ico"));
+        assert!(!favicon::validate_favicon_url("javascript:alert(1)"));
+        let (monogram, color) = favicon::compute_fallback_identity("https://sub.rust-lang.org/learn", "");
+        assert_eq!(monogram, "S");
+        assert_ne!(color, 0);
+
+        core.dispatch(BrowserAction::UpsertFaviconEntry {
+            host: "rust-lang.org".into(),
+            icon_url: "https://www.rust-lang.org/static/images/favicon-32x32.png".into(),
+            local_path: Some("/tmp/rust.png".into()),
+            is_custom: false,
+        });
+
+        let snap5 = core.snapshot();
+        assert_eq!(snap5.settings.active_extension_profile_id, "prof_privacy_max");
+        assert_eq!(snap5.extension_logs.len(), 1);
+        assert_eq!(snap5.favicon_cache.len(), 1);
+        assert!(snap5.settings.liquid_glass_enabled);
+        assert!(snap5.settings.all_search_engines().iter().any(|e| e.id == "qwant"));
+        assert!(snap5.settings.all_search_engines().iter().any(|e| e.id == "yahoo"));
 
         // QR Code generation
         let qr = qr::generate_qr_matrix("https://github.com/XclassicgRBLX1/Veyra-Browser").unwrap();

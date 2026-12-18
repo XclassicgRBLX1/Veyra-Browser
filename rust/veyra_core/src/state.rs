@@ -1,10 +1,13 @@
+use crate::extensions::{update_payload_for_extension, validate_custom_extension};
+use crate::favicon::{default_engine_icon_url, validate_favicon_url};
 use crate::liquid_glass::ThemeGlassBundle;
 use crate::model::{
     AutofillProfile, BookmarkItem, BrowserExtension, BrowserSettings, BrowserTab, ClosedTabRecord,
     CommandActionConfig, CustomCommandShortcut, CustomThemePreset, DevToolsConsoleEntry,
-    DevToolsNetworkEntry, DownloadItem, DownloadStatus, HistoryItem, QuickNote, ReadingListItem,
-    SavedCredential, SearchEngine, ShortcutItem, SitePermission, SplitScreenState, StartupBehavior,
-    TabGroup, ThemeMode, Workspace,
+    DevToolsNetworkEntry, DownloadItem, DownloadStatus, ExtensionExecutionLog, ExtensionProfile,
+    FaviconEntry, HistoryItem, QuickNote, ReadingListItem, SavedCredential, SearchEngine,
+    ShortcutItem, SitePermission, SplitScreenState, StartupBehavior, TabGroup, ThemeMode,
+    Workspace,
 };
 use crate::palette::{extract_adaptive_palette, AdaptivePalette};
 use crate::storage::{default_command_actions, PersistedData, RustStorage, VaultPayload};
@@ -22,6 +25,9 @@ pub struct BrowserSnapshot {
     pub tab_groups: Vec<TabGroup>,
     pub split_screen: SplitScreenState,
     pub extensions: Vec<BrowserExtension>,
+    pub extension_profiles: Vec<ExtensionProfile>,
+    pub extension_logs: Vec<ExtensionExecutionLog>,
+    pub favicon_cache: Vec<FaviconEntry>,
     pub custom_themes: Vec<CustomThemePreset>,
     pub reading_list: Vec<ReadingListItem>,
     pub quick_notes: Vec<QuickNote>,
@@ -137,7 +143,7 @@ pub enum BrowserAction {
         pane: u8,
     },
 
-    // Extensions
+    // Extensions Ecosystem
     InstallExtension {
         id: String,
     },
@@ -147,12 +153,61 @@ pub enum BrowserAction {
     UninstallExtension {
         id: String,
     },
+    UpdateExtension {
+        id: String,
+    },
+    UpdateAllExtensions,
+    SetExtensionHosts {
+        id: String,
+        host_pattern: String,
+        allowed_hosts: Vec<String>,
+    },
+    ApplyExtensionProfile {
+        id: String,
+    },
+    CreateExtensionProfile {
+        name: String,
+        description: String,
+    },
+    DeleteExtensionProfile {
+        id: String,
+    },
+    LogExtensionExecution {
+        extension_id: String,
+        extension_name: String,
+        host: String,
+        status: String,
+        message: String,
+    },
+    ClearExtensionLogs,
+    ImportExtensionsJson {
+        json: String,
+    },
     AddCustomExtension {
         name: String,
         description: String,
+        category: Option<String>,
         host_pattern: String,
         content_js: String,
         content_css: String,
+    },
+
+    // Favicons & Search Engine Icons
+    UpsertFaviconEntry {
+        host: String,
+        icon_url: String,
+        local_path: Option<String>,
+        is_custom: bool,
+    },
+    ClearFaviconCache,
+    RefreshAllFavicons,
+    SetCustomEngineIcon {
+        id: String,
+        icon_url: Option<String>,
+        custom_icon_uri: Option<String>,
+    },
+    ResetCustomEngineIcon {
+        id: String,
     },
 
     // Theme Studio
@@ -528,6 +583,9 @@ impl BrowserCore {
             tab_groups: self.data.tab_groups.clone(),
             split_screen: self.split_screen.clone(),
             extensions: self.data.extensions.clone(),
+            extension_profiles: self.data.extension_profiles.clone(),
+            extension_logs: self.data.extension_logs.clone(),
+            favicon_cache: self.data.favicon_cache.clone(),
             custom_themes: self.data.custom_themes.clone(),
             reading_list: self.data.reading_list.clone(),
             quick_notes: self.data.quick_notes.clone(),
@@ -1001,30 +1059,318 @@ impl BrowserCore {
                     persist_state = true;
                 }
             }
+            BrowserAction::UpdateExtension { id } => {
+                if let Some((ver, css, js)) = update_payload_for_extension(&id) {
+                    if let Some(ext) = self.data.extensions.iter_mut().find(|e| e.id == id) {
+                        ext.version = ver.into();
+                        ext.latest_version = None;
+                        ext.content_css = css.into();
+                        ext.content_js = js.into();
+                        self.toast = Some(format!("{} updated to v{ver}", ext.name));
+                        persist_state = true;
+                    }
+                }
+            }
+            BrowserAction::UpdateAllExtensions => {
+                let mut count = 0usize;
+                let ids: Vec<String> = self
+                    .data
+                    .extensions
+                    .iter()
+                    .filter(|e| e.installed && e.latest_version.is_some())
+                    .map(|e| e.id.clone())
+                    .collect();
+                for id in ids {
+                    if let Some((ver, css, js)) = update_payload_for_extension(&id) {
+                        if let Some(ext) = self.data.extensions.iter_mut().find(|e| e.id == id) {
+                            ext.version = ver.into();
+                            ext.latest_version = None;
+                            ext.content_css = css.into();
+                            ext.content_js = js.into();
+                            count += 1;
+                        }
+                    }
+                }
+                if count > 0 {
+                    self.toast = Some(format!("Updated {count} extension(s)"));
+                    persist_state = true;
+                }
+            }
+            BrowserAction::SetExtensionHosts {
+                id,
+                host_pattern,
+                allowed_hosts,
+            } => {
+                if let Some(ext) = self.data.extensions.iter_mut().find(|e| e.id == id) {
+                    ext.host_pattern = if host_pattern.trim().is_empty() {
+                        "*".into()
+                    } else {
+                        host_pattern.trim().to_string()
+                    };
+                    ext.allowed_hosts = allowed_hosts
+                        .into_iter()
+                        .map(|h| h.trim().to_ascii_lowercase())
+                        .filter(|h| !h.is_empty())
+                        .collect();
+                    self.toast = Some(format!("Permissions updated for {}", ext.name));
+                    persist_state = true;
+                }
+            }
+            BrowserAction::ApplyExtensionProfile { id } => {
+                if let Some(profile) = self.data.extension_profiles.iter().find(|p| p.id == id).cloned() {
+                    self.data.settings.active_extension_profile_id = profile.id.clone();
+                    for ext in &mut self.data.extensions {
+                        let enable = profile.enabled_extension_ids.iter().any(|eid| eid == &ext.id);
+                        if enable {
+                            ext.installed = true;
+                            ext.enabled = true;
+                        } else if ext.installed {
+                            ext.enabled = false;
+                        }
+                    }
+                    self.toast = Some(format!("Profile \"{}\" applied", profile.name));
+                    persist_state = true;
+                }
+            }
+            BrowserAction::CreateExtensionProfile { name, description } => {
+                if !name.trim().is_empty() {
+                    self.uid_counter += 1;
+                    let enabled_ids: Vec<String> = self
+                        .data
+                        .extensions
+                        .iter()
+                        .filter(|e| e.installed && e.enabled)
+                        .map(|e| e.id.clone())
+                        .collect();
+                    let prof_id = format!("prof_{}", self.uid_counter);
+                    self.data.extension_profiles.push(ExtensionProfile {
+                        id: prof_id.clone(),
+                        name: name.trim().to_string(),
+                        description: if description.trim().is_empty() {
+                            format!("{} active extensions", enabled_ids.len())
+                        } else {
+                            description
+                        },
+                        enabled_extension_ids: enabled_ids,
+                    });
+                    self.data.settings.active_extension_profile_id = prof_id;
+                    self.toast = Some("Extension profile saved".into());
+                    persist_state = true;
+                }
+            }
+            BrowserAction::DeleteExtensionProfile { id } => {
+                if id != "prof_default" {
+                    self.data.extension_profiles.retain(|p| p.id != id);
+                    if self.data.settings.active_extension_profile_id == id {
+                        self.data.settings.active_extension_profile_id = "prof_default".into();
+                    }
+                    persist_state = true;
+                }
+            }
+            BrowserAction::LogExtensionExecution {
+                extension_id,
+                extension_name,
+                host,
+                status,
+                message,
+            } => {
+                self.data.next_id += 1;
+                self.data.extension_logs.insert(
+                    0,
+                    ExtensionExecutionLog {
+                        id: self.data.next_id,
+                        extension_id,
+                        extension_name,
+                        host,
+                        status,
+                        message,
+                        timestamp: now_ms(),
+                    },
+                );
+                self.data.extension_logs.truncate(120);
+                persist_state = true;
+            }
+            BrowserAction::ClearExtensionLogs => {
+                self.data.extension_logs.clear();
+                persist_state = true;
+            }
+            BrowserAction::ImportExtensionsJson { json } => {
+                if let Ok(list) = serde_json::from_str::<Vec<BrowserExtension>>(&json) {
+                    let mut imported = 0usize;
+                    for mut ext in list {
+                        if validate_custom_extension(&ext.name, &ext.host_pattern, &ext.content_js, &ext.content_css).is_ok() {
+                            if let Some(existing) = self.data.extensions.iter_mut().find(|e| e.id == ext.id) {
+                                existing.installed = ext.installed;
+                                existing.enabled = ext.enabled;
+                                existing.host_pattern = ext.host_pattern;
+                                existing.allowed_hosts = ext.allowed_hosts;
+                            } else {
+                                if ext.id.is_empty() {
+                                    self.uid_counter += 1;
+                                    ext.id = format!("ext_custom_{}", self.uid_counter);
+                                }
+                                self.data.extensions.push(ext);
+                            }
+                            imported += 1;
+                        }
+                    }
+                    self.toast = Some(format!("Imported {imported} extension(s)"));
+                    persist_state = true;
+                } else {
+                    self.toast = Some("Invalid extensions backup JSON".into());
+                }
+            }
             BrowserAction::AddCustomExtension {
                 name,
                 description,
+                category,
                 host_pattern,
                 content_js,
                 content_css,
             } => {
-                if !name.trim().is_empty() {
-                    self.uid_counter += 1;
-                    self.data.extensions.push(BrowserExtension {
-                        id: format!("ext_custom_{}", self.uid_counter),
-                        name: name.trim().to_string(),
-                        author: "Custom User Script".into(),
-                        description: if description.trim().is_empty() { "Custom userscript / CSS extension".into() } else { description },
-                        version: "1.0.0".into(),
-                        rating: 5.0,
-                        category: "Custom".into(),
-                        installed: true,
-                        enabled: true,
-                        host_pattern: if host_pattern.trim().is_empty() { "*".into() } else { host_pattern },
-                        content_js,
-                        content_css,
-                    });
-                    self.toast = Some("Custom extension installed".into());
+                let hp = if host_pattern.trim().is_empty() { "*".to_string() } else { host_pattern.trim().to_string() };
+                match validate_custom_extension(&name, &hp, &content_js, &content_css) {
+                    Ok(()) => {
+                        self.uid_counter += 1;
+                        self.data.extensions.push(BrowserExtension {
+                            id: format!("ext_custom_{}", self.uid_counter),
+                            name: name.trim().to_string(),
+                            author: "Custom User Script".into(),
+                            description: if description.trim().is_empty() {
+                                "Sandboxed custom CSS/JS extension".into()
+                            } else {
+                                description
+                            },
+                            version: "1.0.0".into(),
+                            latest_version: None,
+                            update_notes: String::new(),
+                            verified: false,
+                            category: category.unwrap_or_else(|| "Developer Tools".into()),
+                            featured: false,
+                            popular: false,
+                            recently_added: true,
+                            installed: true,
+                            enabled: true,
+                            host_pattern: hp,
+                            allowed_hosts: Vec::new(),
+                            permissions: vec!["Run scoped user CSS/JS".into()],
+                            privacy_note: "Custom user-provided extension executed locally in sandboxed WebView.".into(),
+                            icon_key: "Code".into(),
+                            content_js,
+                            content_css,
+                        });
+                        self.toast = Some("Custom extension installed & enabled".into());
+                        persist_state = true;
+                    }
+                    Err(err) => {
+                        self.toast = Some(err);
+                    }
+                }
+            }
+
+            // --- Favicons & Search Engine Icons ---
+            BrowserAction::UpsertFaviconEntry {
+                host,
+                icon_url,
+                local_path,
+                is_custom,
+            } => {
+                let clean_host = host.trim().to_ascii_lowercase();
+                if !clean_host.is_empty() && validate_favicon_url(&icon_url) {
+                    if let Some(existing) = self.data.favicon_cache.iter_mut().find(|f| f.host == clean_host) {
+                        if !existing.is_custom || is_custom {
+                            existing.icon_url = icon_url.clone();
+                            if local_path.is_some() {
+                                existing.local_path = local_path;
+                            }
+                            existing.is_custom = is_custom;
+                            existing.updated_at_ms = now_ms();
+                        }
+                    } else {
+                        self.data.favicon_cache.insert(
+                            0,
+                            FaviconEntry {
+                                host: clean_host.clone(),
+                                icon_url: icon_url.clone(),
+                                local_path,
+                                is_custom,
+                                updated_at_ms: now_ms(),
+                            },
+                        );
+                        self.data.favicon_cache.truncate(300);
+                    }
+                    for t in &mut self.tabs {
+                        if !t.is_private && extract_host(&t.url) == clean_host {
+                            t.favicon_url = Some(icon_url.clone());
+                        }
+                    }
+                    for bm in &mut self.data.bookmarks {
+                        if extract_host(&bm.url) == clean_host {
+                            bm.favicon_url = Some(icon_url.clone());
+                        }
+                    }
+                    for h in &mut self.data.history {
+                        if extract_host(&h.url) == clean_host {
+                            h.favicon_url = Some(icon_url.clone());
+                        }
+                    }
+                    for sc in &mut self.data.shortcuts {
+                        if extract_host(&sc.url) == clean_host {
+                            sc.favicon_url = Some(icon_url.clone());
+                        }
+                    }
+                    persist_state = true;
+                }
+            }
+            BrowserAction::ClearFaviconCache => {
+                self.data.favicon_cache.retain(|f| f.is_custom);
+                for bm in &mut self.data.bookmarks {
+                    bm.favicon_url = None;
+                }
+                for h in &mut self.data.history {
+                    h.favicon_url = None;
+                }
+                for t in &mut self.tabs {
+                    t.favicon_url = None;
+                }
+                self.toast = Some("Favicon cache cleared".into());
+                persist_state = true;
+            }
+            BrowserAction::RefreshAllFavicons => {
+                for entry in &mut self.data.favicon_cache {
+                    if !entry.is_custom {
+                        entry.updated_at_ms = 0;
+                    }
+                }
+                for sc in &mut self.data.shortcuts {
+                    sc.favicon_url = infer_favicon_url(&sc.url);
+                }
+                self.toast = Some("Website icons queued for refresh".into());
+                persist_state = true;
+            }
+            BrowserAction::SetCustomEngineIcon {
+                id,
+                icon_url,
+                custom_icon_uri,
+            } => {
+                if let Some(eng) = self.data.settings.custom_search_engines.iter_mut().find(|e| e.id == id) {
+                    if let Some(ref u) = icon_url {
+                        if validate_favicon_url(u) {
+                            eng.icon_url = Some(u.clone());
+                        }
+                    }
+                    if custom_icon_uri.is_some() {
+                        eng.custom_icon_uri = custom_icon_uri;
+                    }
+                    self.toast = Some(format!("Icon updated for {}", eng.name));
+                    persist_state = true;
+                }
+            }
+            BrowserAction::ResetCustomEngineIcon { id } => {
+                if let Some(eng) = self.data.settings.custom_search_engines.iter_mut().find(|e| e.id == id) {
+                    eng.custom_icon_uri = None;
+                    eng.icon_url = default_engine_icon_url(eng);
+                    self.toast = Some(format!("Icon reset for {}", eng.name));
                     persist_state = true;
                 }
             }
@@ -1584,12 +1930,21 @@ impl BrowserCore {
                     self.data.next_id += 1;
                     let id = format!("custom_{}", self.data.next_id);
                     let badge: String = name.trim().chars().take(2).collect::<String>().to_uppercase();
+                    let host = extract_host(&template);
+                    let icon_url = if host.is_empty() {
+                        None
+                    } else {
+                        let scheme = if template.starts_with("http://") { "http" } else { "https" };
+                        Some(format!("{scheme}://{host}/favicon.ico"))
+                    };
                     self.data.settings.custom_search_engines.push(SearchEngine {
                         id: id.clone(),
                         name: name.trim().to_string(),
                         search_url_template: template.trim().to_string(),
                         suggest_url_template: None,
                         badge,
+                        icon_url,
+                        custom_icon_uri: None,
                         is_custom: true,
                     });
                     self.data.settings.selected_search_engine_id = id;
@@ -1761,6 +2116,16 @@ impl BrowserCore {
 
     pub fn build_extension_script_for_url(&self, page_url: &str) -> String {
         crate::extensions::build_injection_script(&self.data.extensions, page_url)
+    }
+
+    pub fn export_extensions_json(&self) -> String {
+        let installed: Vec<&BrowserExtension> = self
+            .data
+            .extensions
+            .iter()
+            .filter(|e| e.installed)
+            .collect();
+        serde_json::to_string_pretty(&installed).unwrap_or_else(|_| "[]".into())
     }
 
     pub fn search_history(&self, query: &str, limit: usize) -> Vec<HistoryItem> {

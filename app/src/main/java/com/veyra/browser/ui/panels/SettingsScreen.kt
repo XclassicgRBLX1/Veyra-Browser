@@ -1,5 +1,6 @@
 package com.veyra.browser.ui.panels
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -25,6 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +55,7 @@ import kotlinx.coroutines.launch
 import com.veyra.browser.rust.AccentPreset
 import com.veyra.browser.rust.AddressBarPosition
 import com.veyra.browser.rust.BrowserSettings
+import com.veyra.browser.rust.SearchEngine
 import com.veyra.browser.rust.SitePermission
 import com.veyra.browser.rust.StartupBehavior
 import com.veyra.browser.rust.TabLayoutStyle
@@ -58,15 +63,22 @@ import com.veyra.browser.rust.ThemeMode
 import com.veyra.browser.ui.ActivePanel
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
+import com.veyra.browser.ui.theme.SearchEngineIcon
 
 @Composable
 fun SettingsScreen(
     settings: BrowserSettings,
     sitePermissions: List<SitePermission>,
     hasLastSession: Boolean,
+    faviconCacheCount: Int = 0,
     onUpdateSettings: ((BrowserSettings) -> BrowserSettings) -> Unit,
     onAddCustomSearchEngine: (name: String, template: String) -> Unit,
     onDeleteCustomSearchEngine: (id: String) -> Unit,
+    onImportEngineIcon: (engineId: String, uri: Uri) -> Unit = { _, _ -> },
+    onAutoFetchEngineIcon: (SearchEngine) -> Unit = {},
+    onResetEngineIcon: (engineId: String) -> Unit = {},
+    onRefreshFavicons: () -> Unit = {},
+    onClearFaviconCache: () -> Unit = {},
     onOpenPanel: (ActivePanel) -> Unit,
     onDeleteSitePermission: (SitePermission) -> Unit,
     onClearData: (history: Boolean, cookies: Boolean, cache: Boolean, downloads: Boolean) -> Unit,
@@ -86,6 +98,17 @@ fun SettingsScreen(
     var showSitePermsDialog by remember { mutableStateOf(false) }
     var customHomeText by remember(settings.customHomepageUrl) { mutableStateOf(settings.customHomepageUrl) }
     var greetingText by remember(settings.widgets.customGreeting) { mutableStateOf(settings.widgets.customGreeting) }
+    var pickingIconEngineId by remember { mutableStateOf<String?>(null) }
+
+    val engineIconPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val eid = pickingIconEngineId
+        if (uri != null && eid != null) {
+            onImportEngineIcon(eid, uri)
+        }
+        pickingIconEngineId = null
+    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -167,22 +190,28 @@ fun SettingsScreen(
                         }
                     }
 
-                    SliderControl(
-                        label = "Liquid Glass Density",
-                        valueText = "${(settings.glassIntensity * 100).toInt()}%",
-                        value = settings.glassIntensity,
-                        range = 0.35f..1f
-                    ) { v -> onUpdateSettings { it.copy(glassIntensity = v) } }
+                    SettingSwitch("Enable Liquid Glass UI", settings.liquidGlassEnabled) {
+                        onUpdateSettings { s -> s.copy(liquidGlassEnabled = it) }
+                    }
 
-                    SliderControl(
-                        label = "Liquid Glass Refraction (AGSL)",
-                        valueText = "${(settings.glassRefractionStrength * 100).toInt()}%",
-                        value = settings.glassRefractionStrength,
-                        range = 0f..1f
-                    ) { v -> onUpdateSettings { it.copy(glassRefractionStrength = v) } }
+                    if (settings.liquidGlassEnabled) {
+                        SliderControl(
+                            label = "Liquid Glass Density",
+                            valueText = "${(settings.glassIntensity * 100).toInt()}%",
+                            value = settings.glassIntensity,
+                            range = 0.35f..1f
+                        ) { v -> onUpdateSettings { it.copy(glassIntensity = v) } }
 
-                    SettingSwitch("Dynamic Glass Shader & Blur", settings.glassBlurEnabled) {
-                        onUpdateSettings { s -> s.copy(glassBlurEnabled = it) }
+                        SliderControl(
+                            label = "Liquid Glass Refraction (AGSL)",
+                            valueText = "${(settings.glassRefractionStrength * 100).toInt()}%",
+                            value = settings.glassRefractionStrength,
+                            range = 0f..1f
+                        ) { v -> onUpdateSettings { it.copy(glassRefractionStrength = v) } }
+
+                        SettingSwitch("Dynamic Glass Shader & Blur", settings.glassBlurEnabled) {
+                            onUpdateSettings { s -> s.copy(glassBlurEnabled = it) }
+                        }
                     }
 
                     Text("Address Bar Position", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
@@ -265,23 +294,32 @@ fun SettingsScreen(
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selected) palette.accentPrimary else palette.glassSurface),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(engine.badge, style = MaterialTheme.typography.labelSmall, color = Color.White)
-                            }
+                            SearchEngineIcon(engine = engine, size = 28.dp)
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(engine.name, style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
                                 Text(engine.searchUrlTemplate, style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
                             }
                             if (engine.isCustom) {
-                                IconButton(onClick = { onDeleteCustomSearchEngine(engine.id) }) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete engine", tint = palette.danger)
+                                IconButton(onClick = { onAutoFetchEngineIcon(engine) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Fetch favicon", tint = palette.accentSecondary, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        pickingIconEngineId = engine.id
+                                        engineIconPicker.launch(arrayOf("image/*"))
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Image, contentDescription = "Import icon", tint = palette.accentPrimary, modifier = Modifier.size(18.dp))
+                                }
+                                if (engine.customIconUri != null) {
+                                    IconButton(onClick = { onResetEngineIcon(engine.id) }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset icon", tint = palette.textMuted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                IconButton(onClick = { onDeleteCustomSearchEngine(engine.id) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete engine", tint = palette.danger, modifier = Modifier.size(18.dp))
                                 }
                             } else if (selected) {
                                 Text("Active", style = MaterialTheme.typography.labelMedium, color = palette.accentPrimary)
@@ -304,6 +342,33 @@ fun SettingsScreen(
                     SettingSwitch("Search Suggestions", settings.searchSuggestionsEnabled) {
                         onUpdateSettings { s -> s.copy(searchSuggestionsEnabled = it) }
                     }
+                }
+            }
+
+            // 3B. Website Icons & Favicon System
+            item {
+                SettingsCard("Website Icons & Cache ($faviconCacheCount cached)") {
+                    SettingSwitch("Automatic Website Favicons", settings.autoFaviconsEnabled) {
+                        onUpdateSettings { s -> s.copy(autoFaviconsEnabled = it) }
+                    }
+                    Text("Fallback Icon Style", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "rounded_square" to "Square",
+                            "circle" to "Circle",
+                            "crystal" to "Crystal"
+                        ).forEach { (key, label) ->
+                            OptionChip(
+                                label = label,
+                                selected = settings.fallbackIconStyle == key,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                onUpdateSettings { it.copy(fallbackIconStyle = key) }
+                            }
+                        }
+                    }
+                    NavActionRow("Refresh Website Icons") { onRefreshFavicons() }
+                    NavActionRow("Clear Favicon Cache") { onClearFaviconCache() }
                 }
             }
 

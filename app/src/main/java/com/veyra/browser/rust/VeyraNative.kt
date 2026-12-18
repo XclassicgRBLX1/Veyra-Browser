@@ -100,6 +100,8 @@ data class SearchEngine(
     @SerialName("search_url_template") val searchUrlTemplate: String = "https://duckduckgo.com/?q=%s",
     @SerialName("suggest_url_template") val suggestUrlTemplate: String? = null,
     val badge: String = "D",
+    @SerialName("icon_url") val iconUrl: String? = null,
+    @SerialName("custom_icon_uri") val customIconUri: String? = null,
     @SerialName("is_custom") val isCustom: Boolean = false
 )
 
@@ -129,6 +131,12 @@ data class BrowserSettings(
     @SerialName("glass_intensity") val glassIntensity: Float = 0.84f,
     @SerialName("glass_refraction_strength") val glassRefractionStrength: Float = 0.72f,
     @SerialName("glass_blur_enabled") val glassBlurEnabled: Boolean = true,
+    @SerialName("liquid_glass_enabled") val liquidGlassEnabled: Boolean = true,
+    @SerialName("auto_favicons_enabled") val autoFaviconsEnabled: Boolean = true,
+    @SerialName("fallback_icon_style") val fallbackIconStyle: String = "rounded_square",
+    @SerialName("favicon_cache_ttl_hours") val faviconCacheTtlHours: Int = 168,
+    @SerialName("developer_mode_extensions") val developerModeExtensions: Boolean = false,
+    @SerialName("active_extension_profile_id") val activeExtensionProfileId: String = "prof_default",
     @SerialName("address_bar_position") val addressBarPosition: AddressBarPosition = AddressBarPosition.BOTTOM,
     @SerialName("compact_toolbar") val compactToolbar: Boolean = false,
     @SerialName("show_sidebar_button") val showSidebarButton: Boolean = true,
@@ -176,12 +184,14 @@ data class BrowserSettings(
 
     companion object {
         val BUILT_IN_ENGINES = listOf(
-            SearchEngine("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s", "https://duckduckgo.com/ac/?q=%s&type=list", "D"),
-            SearchEngine("google", "Google", "https://www.google.com/search?q=%s", "https://suggestqueries.google.com/complete/search?client=firefox&q=%s", "G"),
-            SearchEngine("brave", "Brave Search", "https://search.brave.com/search?q=%s", "https://search.brave.com/api/suggest?q=%s", "B"),
-            SearchEngine("startpage", "Startpage", "https://www.startpage.com/do/dsearch?query=%s", null, "SP"),
-            SearchEngine("ecosia", "Ecosia", "https://www.ecosia.org/search?q=%s", null, "E"),
-            SearchEngine("bing", "Bing", "https://www.bing.com/search?q=%s", null, "Bi")
+            SearchEngine("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s", "https://duckduckgo.com/ac/?q=%s&type=list", "D", "https://duckduckgo.com/favicon.ico"),
+            SearchEngine("google", "Google", "https://www.google.com/search?q=%s", "https://suggestqueries.google.com/complete/search?client=firefox&q=%s", "G", "https://www.google.com/favicon.ico"),
+            SearchEngine("brave", "Brave Search", "https://search.brave.com/search?q=%s", "https://search.brave.com/api/suggest?q=%s", "B", "https://brave.com/static-assets/images/brave-favicon.png"),
+            SearchEngine("bing", "Microsoft Bing", "https://www.bing.com/search?q=%s", null, "Bi", "https://www.bing.com/sa/simg/favicon-trans-bg-blue-mg.ico"),
+            SearchEngine("ecosia", "Ecosia", "https://www.ecosia.org/search?q=%s", null, "E", "https://www.ecosia.org/static/icons/favicon.ico"),
+            SearchEngine("yahoo", "Yahoo", "https://search.yahoo.com/search?p=%s", null, "Y", "https://search.yahoo.com/favicon.ico"),
+            SearchEngine("startpage", "Startpage", "https://www.startpage.com/do/dsearch?query=%s", null, "SP", "https://www.startpage.com/sp/cdn/favicons/favicon-32x32-default.png"),
+            SearchEngine("qwant", "Qwant", "https://www.qwant.com/?q=%s", null, "Q", "https://www.qwant.com/favicon-32x32.png")
         )
     }
 }
@@ -219,13 +229,50 @@ data class BrowserExtension(
     val author: String = "",
     val description: String = "",
     val version: String = "1.0.0",
-    val rating: Float = 4.8f,
-    val category: String = "Utility",
+    @SerialName("latest_version") val latestVersion: String? = null,
+    @SerialName("update_notes") val updateNotes: String = "",
+    val verified: Boolean = false,
+    val category: String = "Productivity",
+    val featured: Boolean = false,
+    val popular: Boolean = false,
+    @SerialName("recently_added") val recentlyAdded: Boolean = false,
     val installed: Boolean = false,
     val enabled: Boolean = false,
     @SerialName("host_pattern") val hostPattern: String = "*",
+    @SerialName("allowed_hosts") val allowedHosts: List<String> = emptyList(),
+    val permissions: List<String> = emptyList(),
+    @SerialName("privacy_note") val privacyNote: String = "Runs locally in sandboxed WebView. No external tracking.",
+    @SerialName("icon_key") val iconKey: String = "Extension",
     @SerialName("content_js") val contentJs: String = "",
     @SerialName("content_css") val contentCss: String = ""
+)
+
+@Serializable
+data class ExtensionProfile(
+    val id: String = "",
+    val name: String = "",
+    val description: String = "",
+    @SerialName("enabled_extension_ids") val enabledExtensionIds: List<String> = emptyList()
+)
+
+@Serializable
+data class ExtensionExecutionLog(
+    val id: Long = 0L,
+    @SerialName("extension_id") val extensionId: String = "",
+    @SerialName("extension_name") val extensionName: String = "",
+    val host: String = "",
+    val status: String = "",
+    val message: String = "",
+    val timestamp: Long = 0L
+)
+
+@Serializable
+data class FaviconEntry(
+    val host: String = "",
+    @SerialName("icon_url") val iconUrl: String = "",
+    @SerialName("local_path") val localPath: String? = null,
+    @SerialName("is_custom") val isCustom: Boolean = false,
+    @SerialName("updated_at_ms") val updatedAtMs: Long = 0L
 )
 
 @Serializable
@@ -458,6 +505,9 @@ data class BrowserSnapshot(
     @SerialName("tab_groups") val tabGroups: List<TabGroup> = emptyList(),
     @SerialName("split_screen") val splitScreen: SplitScreenState = SplitScreenState(),
     val extensions: List<BrowserExtension> = emptyList(),
+    @SerialName("extension_profiles") val extensionProfiles: List<ExtensionProfile> = emptyList(),
+    @SerialName("extension_logs") val extensionLogs: List<ExtensionExecutionLog> = emptyList(),
+    @SerialName("favicon_cache") val faviconCache: List<FaviconEntry> = emptyList(),
     @SerialName("custom_themes") val customThemes: List<CustomThemePreset> = emptyList(),
     @SerialName("reading_list") val readingList: List<ReadingListItem> = emptyList(),
     @SerialName("quick_notes") val quickNotes: List<QuickNote> = emptyList(),
@@ -558,6 +608,8 @@ object VeyraNative {
     @JvmStatic external fun searchHistoryJson(query: String): String
     @JvmStatic external fun findCredentialsJson(origin: String): String
     @JvmStatic external fun getExtensionScriptForUrl(pageUrl: String): String
+    @JvmStatic external fun exportExtensionsJson(): String
+    @JvmStatic external fun computeFallbackIdentity(urlOrHost: String, title: String): String
     @JvmStatic external fun exportBookmarksHtml(): String
     @JvmStatic external fun exportFullBackupJson(): String
     @JvmStatic external fun allocateDownloadId(): Long

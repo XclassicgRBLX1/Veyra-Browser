@@ -66,6 +66,7 @@ fun TabSwitcherOverlay(
     tabs: List<BrowserTab>,
     activeTabId: String,
     thumbnails: Map<String, Bitmap>,
+    favicons: Map<String, Bitmap> = emptyMap(),
     closedTabs: List<ClosedTabRecord>,
     layoutStyle: TabLayoutStyle,
     confirmCloseAll: Boolean,
@@ -172,11 +173,13 @@ fun TabSwitcherOverlay(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Restore,
-                                        contentDescription = "Restore",
-                                        tint = palette.accentSecondary,
-                                        modifier = Modifier.size(15.dp)
+                                    SiteFavicon(
+                                        url = closed.url,
+                                        title = closed.title,
+                                        faviconUrl = closed.faviconUrl,
+                                        cachedBitmap = favicons[VeyraNative.extractHost(closed.url)],
+                                        size = 18.dp,
+                                        cornerRadius = 5.dp
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
@@ -217,6 +220,7 @@ fun TabSwitcherOverlay(
                                 tab = tab,
                                 isActive = tab.id == activeTabId,
                                 thumbnail = thumbnails[tab.id],
+                                favicon = favicons[VeyraNative.extractHost(tab.url)],
                                 compact = false,
                                 onSelect = { onSelectTab(tab.id) },
                                 onDuplicate = { onDuplicateTab(tab.id) },
@@ -235,6 +239,7 @@ fun TabSwitcherOverlay(
                                 tab = tab,
                                 isActive = tab.id == activeTabId,
                                 thumbnail = thumbnails[tab.id],
+                                favicon = favicons[VeyraNative.extractHost(tab.url)],
                                 compact = true,
                                 onSelect = { onSelectTab(tab.id) },
                                 onDuplicate = { onDuplicateTab(tab.id) },
@@ -328,6 +333,7 @@ private fun TabPreviewCard(
     tab: BrowserTab,
     isActive: Boolean,
     thumbnail: Bitmap?,
+    favicon: Bitmap?,
     compact: Boolean,
     onSelect: () -> Unit,
     onDuplicate: () -> Unit,
@@ -350,6 +356,7 @@ private fun TabPreviewCard(
                     url = tab.url,
                     title = tab.title,
                     faviconUrl = tab.faviconUrl,
+                    cachedBitmap = favicon,
                     isPrivate = tab.isPrivate,
                     isStartPage = tab.isStartPage,
                     size = 18.dp,

@@ -133,6 +133,15 @@ fun Modifier.liquidGlass(
     val radius = cornerRadius ?: effectiveSpec.cornerRadiusDp.dp
     val shape: Shape = RoundedCornerShape(radius)
 
+    if (!palette.liquidGlassEnabled) {
+        val solidBg = if (elevated) palette.surfaceSolid else palette.surfaceSolid.copy(alpha = 0.96f)
+        val borderColor = if (accentGlow) palette.accentPrimary.copy(alpha = 0.72f) else palette.hairline
+        return@composed this
+            .clip(shape)
+            .background(solidBg)
+            .border(width = 1.dp, color = borderColor, shape = shape)
+    }
+
     val fillColor = Color(effectiveSpec.fillArgb)
     val topRim = Color(effectiveSpec.topRimArgb)
     val bottomRim = Color(effectiveSpec.bottomRimArgb)
@@ -198,11 +207,13 @@ fun Modifier.liquidGlass(
         .border(width = 1.dp, brush = borderBrush, shape = shape)
 }
 
-fun Modifier.backdropBlur(blurDp: Float): Modifier {
+fun Modifier.backdropBlur(blurDp: Float): Modifier = composed {
+    val palette = LocalVeyraPalette.current
+    if (!palette.liquidGlassEnabled || !palette.glassBlurEnabled) return@composed this
     val clamped = blurDp.coerceIn(0f, 24f)
-    if (clamped < 1f || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return this
+    if (clamped < 1f || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@composed this
     val radiusPx = clamped * 2.0f
-    return this.graphicsLayer {
+    this.graphicsLayer {
         renderEffect = runCatching {
             RenderEffect.createBlurEffect(
                 radiusPx,

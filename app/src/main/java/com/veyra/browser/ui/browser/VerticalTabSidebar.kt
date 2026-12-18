@@ -312,6 +312,7 @@ fun VerticalTabSidebar(
                                 SidebarTabRow(
                                     tab = tab,
                                     isActive = tab.id == activeTabId,
+                                    cachedBitmap = favicons[VeyraNative.extractHost(tab.url)],
                                     allTabs = unpinnedTabs,
                                     groups = wsGroups,
                                     indent = true,
@@ -342,6 +343,7 @@ fun VerticalTabSidebar(
                         SidebarTabRow(
                             tab = tab,
                             isActive = tab.id == activeTabId,
+                            cachedBitmap = favicons[VeyraNative.extractHost(tab.url)],
                             allTabs = unpinnedTabs,
                             groups = wsGroups,
                             indent = false,
@@ -513,6 +515,7 @@ fun VerticalTabSidebar(
 private fun SidebarTabRow(
     tab: BrowserTab,
     isActive: Boolean,
+    cachedBitmap: android.graphics.Bitmap?,
     allTabs: List<BrowserTab>,
     groups: List<TabGroup>,
     indent: Boolean,
@@ -577,6 +580,7 @@ private fun SidebarTabRow(
                 url = tab.url,
                 title = tab.title,
                 faviconUrl = tab.faviconUrl,
+                cachedBitmap = cachedBitmap,
                 isPrivate = tab.isPrivate,
                 isStartPage = tab.isStartPage,
                 size = 22.dp,

@@ -70,6 +70,7 @@ import com.veyra.browser.rust.DownloadItem
 import com.veyra.browser.rust.DownloadStatus
 import com.veyra.browser.rust.HistoryItem
 import com.veyra.browser.rust.SavedCredential
+import com.veyra.browser.rust.VeyraNative
 import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
@@ -82,6 +83,7 @@ import java.util.Locale
 @Composable
 fun BookmarksScreen(
     bookmarks: List<BookmarkItem>,
+    favicons: Map<String, android.graphics.Bitmap> = emptyMap(),
     onOpenUrl: (String) -> Unit,
     onAddBookmark: (title: String, url: String, folder: String) -> Unit,
     onDeleteBookmark: (BookmarkItem) -> Unit,
@@ -207,6 +209,7 @@ fun BookmarksScreen(
                                 url = bm.url,
                                 title = bm.title,
                                 faviconUrl = bm.faviconUrl,
+                                cachedBitmap = favicons[VeyraNative.extractHost(bm.url)],
                                 size = 32.dp,
                                 cornerRadius = 9.dp
                             )
@@ -259,6 +262,7 @@ fun BookmarksScreen(
 @Composable
 fun HistoryScreen(
     history: List<HistoryItem>,
+    favicons: Map<String, android.graphics.Bitmap> = emptyMap(),
     onOpenUrl: (String) -> Unit,
     onDeleteItem: (HistoryItem) -> Unit,
     onClearHistory: (sinceMs: Long) -> Unit,
@@ -317,6 +321,7 @@ fun HistoryScreen(
                                 url = item.url,
                                 title = item.title,
                                 faviconUrl = item.faviconUrl,
+                                cachedBitmap = favicons[VeyraNative.extractHost(item.url)],
                                 size = 32.dp,
                                 cornerRadius = 9.dp
                             )
@@ -372,6 +377,7 @@ fun HistoryScreen(
 @Composable
 fun DownloadsScreen(
     downloads: List<DownloadItem>,
+    favicons: Map<String, android.graphics.Bitmap> = emptyMap(),
     onStartManualDownload: (String) -> Unit,
     onPauseDownload: (DownloadItem) -> Unit,
     onResumeDownload: (DownloadItem) -> Unit,
@@ -467,6 +473,16 @@ fun DownloadsScreen(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (dl.url.startsWith("http")) {
+                                    SiteFavicon(
+                                        url = dl.url,
+                                        title = dl.fileName,
+                                        cachedBitmap = favicons[VeyraNative.extractHost(dl.url)],
+                                        size = 30.dp,
+                                        cornerRadius = 8.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(dl.fileName, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     val speedStr = if (dl.speedBps > 0) " · ${formatBytes(dl.speedBps)}/s" else ""

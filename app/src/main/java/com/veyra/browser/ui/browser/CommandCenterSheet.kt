@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -704,13 +705,13 @@ fun CommandCenterOverlay(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             rowItems.forEach { act ->
-                                                val active = isActionActive(act.id, activeTab, splitEnabled, isBookmarked, isDarkReaderActive)
+                                                    val active = isActionActive(act.id, activeTab, splitEnabled, isBookmarked, isDarkReaderActive) || (act.id == "liquid_glass_toggle" && palette.liquidGlassEnabled)
                                                 CommandActionTile(
                                                     modifier = Modifier.weight(1f),
                                                     action = act,
                                                     dynamicTitle = resolveDynamicTitle(act, splitEnabled, isBookmarked),
                                                     dynamicIcon = resolveDynamicIcon(act, isBookmarked),
-                                                    stateBadge = resolveStateBadge(act.id, activeTab, splitEnabled, isBookmarked, isDarkReaderActive),
+                                                    stateBadge = resolveStateBadge(act.id, activeTab, splitEnabled, isBookmarked, isDarkReaderActive, palette.liquidGlassEnabled),
                                                     active = active,
                                                     flashing = highlightedActionId == act.id,
                                                     customizeMode = isCustomizeMode,
@@ -1316,7 +1317,8 @@ private fun resolveStateBadge(
     tab: BrowserTab,
     splitEnabled: Boolean,
     isBookmarked: Boolean,
-    isDarkReader: Boolean
+    isDarkReader: Boolean,
+    liquidGlassEnabled: Boolean
 ): String? = when (id) {
     "split_screen" -> if (splitEnabled) "Active" else null
     "desktop_site" -> if (tab.isDesktopMode) "1280px On" else null
@@ -1324,6 +1326,7 @@ private fun resolveStateBadge(
     "reader_mode" -> if (tab.isReaderModeActive) "Reading" else null
     "translate" -> if (tab.isTranslated) (tab.translatedLanguage ?: "Translated") else null
     "app_mode" -> if (tab.isAppMode) "Active" else null
+    "liquid_glass_toggle" -> if (liquidGlassEnabled) "Glass On" else "Solid UI"
     "dark_reader_toggle" -> if (isDarkReader) "On" else null
     else -> null
 }
@@ -1372,6 +1375,7 @@ private fun mapCommandIcon(key: String): ImageVector = when (key) {
     "Settings" -> Icons.Rounded.Settings
     "Palette" -> Icons.Rounded.Palette
     "Wallpaper" -> Icons.Rounded.Wallpaper
+    "BlurOn" -> Icons.Rounded.BlurOn
     "DarkMode" -> Icons.Rounded.DarkMode
     "Add" -> Icons.Rounded.Add
     "ContentCopy" -> Icons.Rounded.ContentCopy

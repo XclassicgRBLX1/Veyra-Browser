@@ -1,8 +1,9 @@
-use crate::extensions::built_in_extensions;
+use crate::extensions::{built_in_extensions, default_extension_profiles};
 use crate::model::{
     AutofillProfile, BookmarkItem, BrowserExtension, BrowserSettings, ClosedTabRecord,
-    CommandActionConfig, CustomCommandShortcut, CustomThemePreset, DownloadItem, HistoryItem,
-    QuickNote, ReadingListItem, SavedCredential, ShortcutItem, SitePermission, TabGroup, Workspace,
+    CommandActionConfig, CustomCommandShortcut, CustomThemePreset, DownloadItem,
+    ExtensionExecutionLog, ExtensionProfile, FaviconEntry, HistoryItem, QuickNote,
+    ReadingListItem, SavedCredential, ShortcutItem, SitePermission, TabGroup, Workspace,
 };
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -19,6 +20,9 @@ pub struct PersistedData {
     pub active_workspace_id: String,
     pub tab_groups: Vec<TabGroup>,
     pub extensions: Vec<BrowserExtension>,
+    pub extension_profiles: Vec<ExtensionProfile>,
+    pub extension_logs: Vec<ExtensionExecutionLog>,
+    pub favicon_cache: Vec<FaviconEntry>,
     pub custom_themes: Vec<CustomThemePreset>,
     pub reading_list: Vec<ReadingListItem>,
     pub quick_notes: Vec<QuickNote>,
@@ -129,10 +133,37 @@ fn ensure_defaults(data: &mut PersistedData) {
         data.extensions = built_in_extensions();
     } else {
         for builtin in built_in_extensions() {
-            if !data.extensions.iter().any(|e| e.id == builtin.id) {
+            if let Some(existing) = data.extensions.iter_mut().find(|e| e.id == builtin.id) {
+                existing.latest_version = builtin.latest_version.or(existing.latest_version.clone());
+                existing.update_notes = if !builtin.update_notes.is_empty() { builtin.update_notes } else { existing.update_notes.clone() };
+                existing.verified = builtin.verified;
+                existing.featured = builtin.featured;
+                existing.popular = builtin.popular;
+                existing.recently_added = builtin.recently_added;
+                if existing.icon_key == "Extension" || existing.icon_key.is_empty() {
+                    existing.icon_key = builtin.icon_key;
+                }
+                if existing.permissions.is_empty() {
+                    existing.permissions = builtin.permissions;
+                }
+                if existing.privacy_note.is_empty() {
+                    existing.privacy_note = builtin.privacy_note;
+                }
+                // Upgrade legacy category labels cleanly
+                existing.category = match existing.category.as_str() {
+                    "Privacy" => "Privacy & Security".into(),
+                    "Appearance" => "Customization".into(),
+                    "Reading" => "Accessibility".into(),
+                    "Media" => "Media & Video".into(),
+                    _ => existing.category.clone(),
+                };
+            } else {
                 data.extensions.push(builtin);
             }
         }
+    }
+    if data.extension_profiles.is_empty() {
+        data.extension_profiles = default_extension_profiles();
     }
     if data.custom_themes.is_empty() {
         data.custom_themes = default_theme_presets();
@@ -314,6 +345,7 @@ pub fn default_command_actions() -> Vec<CommandActionConfig> {
         // 5. Appearance
         ("theme_studio", "Theme Studio", "Palettes, glass & toolbars", "appearance", "Palette", true),
         ("backgrounds", "Backgrounds", "Wallpapers, videos & blur", "appearance", "Wallpaper", false),
+        ("liquid_glass_toggle", "Liquid Glass", "Toggle translucent glass UI", "appearance", "BlurOn", false),
         ("dark_reader_toggle", "Dark Reader", "Toggle night CSS filter", "appearance", "DarkMode", false),
         // 6. Tab Management
         ("new_tab", "New Tab", "Open fresh start page", "tab_management", "Add", true),
@@ -357,6 +389,9 @@ fn default_persisted_data() -> PersistedData {
         active_workspace_id: "ws_personal".into(),
         tab_groups: default_tab_groups(),
         extensions: built_in_extensions(),
+        extension_profiles: default_extension_profiles(),
+        extension_logs: Vec::new(),
+        favicon_cache: Vec::new(),
         custom_themes: default_theme_presets(),
         shortcuts: default_shortcuts(),
         last_command_category: "all".into(),

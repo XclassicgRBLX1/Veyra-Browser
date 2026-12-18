@@ -22,11 +22,11 @@ import com.veyra.browser.rust.AutofillProfile
 import com.veyra.browser.rust.BackgroundConfig
 import com.veyra.browser.rust.BrowserSettings
 import com.veyra.browser.rust.BrowserSnapshot
-import com.veyra.browser.rust.BrowserTab
 import com.veyra.browser.rust.DownloadItem
 import com.veyra.browser.rust.DownloadStatus
 import com.veyra.browser.rust.HistoryItem
 import com.veyra.browser.rust.PermissionPolicy
+import com.veyra.browser.rust.QrMatrix
 import com.veyra.browser.rust.ReaderArticle
 import com.veyra.browser.rust.SavedCredential
 import com.veyra.browser.rust.SearchEngine
@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 import org.json.JSONArray
@@ -53,8 +54,21 @@ import java.net.URL
 import java.net.URLEncoder
 
 enum class ActivePanel {
-    NONE, TAB_SWITCHER, BOOKMARKS, HISTORY, DOWNLOADS, PASSWORDS, SETTINGS,
-    BACKGROUND_CUSTOMIZER, DEV_TOOLS, SITE_SHIELD
+    NONE,
+    TAB_SWITCHER,
+    BOOKMARKS,
+    HISTORY,
+    DOWNLOADS,
+    PASSWORDS,
+    SETTINGS,
+    BACKGROUND_CUSTOMIZER,
+    THEME_STUDIO,
+    EXTENSIONS,
+    READING_LIST,
+    QUICK_NOTES,
+    QR_GENERATOR,
+    DEV_TOOLS,
+    SITE_SHIELD
 }
 
 data class PendingDownloadPrompt(
@@ -88,25 +102,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val downloadManager = VeyraDownloadManager(
         context = application,
         scope = viewModelScope,
-        onDownloadStarted = { name, url, mime, sysId ->
+        onDownloadAdded = { id, name, url, mime, localPath ->
             dispatchRust(
                 "add_download",
                 mapOf(
+                    "id_override" to JsonPrimitive(id),
                     "file_name" to JsonPrimitive(name),
                     "url" to JsonPrimitive(url),
                     "mime_type" to JsonPrimitive(mime),
-                    "system_download_id" to JsonPrimitive(sysId)
+                    "local_path" to JsonPrimitive(localPath)
                 )
             )
         },
-        onDownloadProgress = { sysId, status, downloaded, total, localUri ->
+        onDownloadProgress = { id, status, downloaded, total, speedBps, etaSeconds, localPath, localUri ->
             dispatchRust(
-                "update_download_by_system_id",
+                "update_download_progress",
                 buildMap {
-                    put("system_download_id", JsonPrimitive(sysId))
+                    put("id", JsonPrimitive(id))
                     put("status", VeyraNative.json.encodeToJsonElement(status))
                     put("downloaded_bytes", JsonPrimitive(downloaded))
                     put("total_bytes", JsonPrimitive(total))
+                    put("speed_bps", JsonPrimitive(speedBps))
+                    put("eta_seconds", JsonPrimitive(etaSeconds))
+                    if (localPath != null) put("local_path", JsonPrimitive(localPath))
                     if (localUri != null) put("local_uri", JsonPrimitive(localUri))
                 }
             )
@@ -122,8 +140,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _activePanel = MutableStateFlow(ActivePanel.NONE)
     val activePanel: StateFlow<ActivePanel> = _activePanel.asStateFlow()
 
+    private val _sidebarOpen = MutableStateFlow(false)
+    val sidebarOpen: StateFlow<Boolean> = _sidebarOpen.asStateFlow()
+
     private val _isFullscreen = MutableStateFlow(false)
     val isFullscreen: StateFlow<Boolean> = _isFullscreen.asStateFlow()
+
+    private val _isInPipMode = MutableStateFlow(false)
+    val isInPipMode: StateFlow<Boolean> = _isInPipMode.asStateFlow()
 
     private val _customVideoView = MutableStateFlow<Pair<View, WebChromeClient.CustomViewCallback>?>(null)
     val customVideoView: StateFlow<Pair<View, WebChromeClient.CustomViewCallback>?> = _customVideoView.asStateFlow()
@@ -161,6 +185,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var suggestionJob: Job? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     var onLaunchFilePicker: ((Intent) -> Unit)? = null
+    var onRequestPip: (() -> Unit)? = null
+    var onPinWebsiteAppShortcut: ((title: String, url: String) -> Unit)? = null
 
     init {
         syncPlatformWithSnapshot(_snapshot.value)
@@ -192,13 +218,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun syncPlatformWithSnapshot(snap: BrowserSnapshot) {
         webViewPool.updateSettings(snap.settings)
         webViewPool.syncSitePermissions(snap.sitePermissions)
+        downloadManager.updateConcurrency(snap.settings.maxConcurrentDownloads)
         snap.tabsToDestroy.forEach { tabId ->
             webViewPool.destroyTab(tabId)
             _thumbnails.update { it - tabId }
         }
-        snap.toast?.let { msg ->
-            _toastMessage.value = msg
-        }
+        snap.toast?.let { msg -> _toastMessage.value = msg }
     }
 
     private fun refreshBackgroundPalette(bg: BackgroundConfig) {
@@ -213,15 +238,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setActivePanel(panel: ActivePanel) {
         _activePanel.value = panel
+        if (panel != ActivePanel.NONE) _sidebarOpen.value = false
     }
 
-    fun showToast(message: String) {
-        _toastMessage.value = message
-    }
+    fun setSidebarOpen(open: Boolean) { _sidebarOpen.value = open }
+    fun toggleSidebar() { _sidebarOpen.value = !_sidebarOpen.value }
+    fun setInPipMode(inPip: Boolean) { _isInPipMode.value = inPip }
+    fun triggerPip() { onRequestPip?.invoke() }
 
-    fun clearToast() {
-        _toastMessage.value = null
-    }
+    fun showToast(message: String) { _toastMessage.value = message }
+    fun clearToast() { _toastMessage.value = null }
 
     fun refreshWeather(city: String) {
         if (city.isBlank()) return
@@ -231,13 +257,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun createNewTab(url: String = "", isPrivate: Boolean = false, inBackground: Boolean = false) {
+    // --- Tabs, Workspaces, Groups & Split Screen ---
+    fun createNewTab(
+        url: String = "",
+        isPrivate: Boolean = false,
+        inBackground: Boolean = false,
+        groupId: String? = null,
+        isAppMode: Boolean = false
+    ) {
         dispatchRust(
             "new_tab",
             buildMap {
                 if (url.isNotBlank()) put("url", JsonPrimitive(url))
                 put("is_private", JsonPrimitive(isPrivate))
                 put("in_background", JsonPrimitive(inBackground))
+                if (groupId != null) put("group_id", JsonPrimitive(groupId))
+                put("is_app_mode", JsonPrimitive(isAppMode))
             }
         )
         if (!inBackground) {
@@ -259,24 +294,136 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _activePanel.value = ActivePanel.NONE
     }
 
-    fun closeTab(tabId: String) {
-        dispatchRust("close_tab", mapOf("tab_id" to JsonPrimitive(tabId)))
+    fun reorderTab(fromTabId: String, toTabId: String) {
+        dispatchRust("reorder_tab", mapOf("from_tab_id" to JsonPrimitive(fromTabId), "to_tab_id" to JsonPrimitive(toTabId)))
     }
 
-    fun closeAllTabs(privateOnly: Boolean = false) {
-        dispatchRust("close_all_tabs", mapOf("private_only" to JsonPrimitive(privateOnly)))
+    fun togglePinTab(tabId: String) {
+        dispatchRust("toggle_pin_tab", mapOf("tab_id" to JsonPrimitive(tabId)))
     }
 
-    fun restoreClosedTab(id: String) {
-        dispatchRust("restore_closed_tab", mapOf("id" to JsonPrimitive(id)))
-        _activePanel.value = ActivePanel.NONE
+    fun sleepTab(tabId: String) {
+        dispatchRust("sleep_tab", mapOf("tab_id" to JsonPrimitive(tabId)))
     }
 
-    fun clearClosedTabs() {
-        dispatchRust("clear_closed_tabs")
+    fun closeTab(tabId: String) { dispatchRust("close_tab", mapOf("tab_id" to JsonPrimitive(tabId))) }
+    fun closeAllTabs(privateOnly: Boolean = false) { dispatchRust("close_all_tabs", mapOf("private_only" to JsonPrimitive(privateOnly))) }
+    fun restoreClosedTab(id: String) { dispatchRust("restore_closed_tab", mapOf("id" to JsonPrimitive(id))); _activePanel.value = ActivePanel.NONE }
+    fun clearClosedTabs() { dispatchRust("clear_closed_tabs") }
+    fun restoreLastSession() { dispatchRust("restore_last_session") }
+
+    fun switchWorkspace(workspaceId: String) { dispatchRust("switch_workspace", mapOf("workspace_id" to JsonPrimitive(workspaceId))) }
+    fun createWorkspace(name: String, iconName: String, colorArgb: Long) {
+        dispatchRust("create_workspace", mapOf("name" to JsonPrimitive(name), "icon_name" to JsonPrimitive(iconName), "color_argb" to JsonPrimitive(colorArgb)))
+    }
+    fun deleteWorkspace(workspaceId: String) { dispatchRust("delete_workspace", mapOf("workspace_id" to JsonPrimitive(workspaceId))) }
+
+    fun createTabGroup(name: String, category: String, colorArgb: Long) {
+        dispatchRust("create_tab_group", mapOf("name" to JsonPrimitive(name), "category" to JsonPrimitive(category), "color_argb" to JsonPrimitive(colorArgb)))
+    }
+    fun assignTabToGroup(tabId: String, groupId: String?) {
+        dispatchRust("assign_tab_to_group", mapOf("tab_id" to JsonPrimitive(tabId), "group_id" to if (groupId == null) JsonNull else JsonPrimitive(groupId)))
+    }
+    fun toggleTabGroupCollapsed(groupId: String) { dispatchRust("toggle_tab_group_collapsed", mapOf("group_id" to JsonPrimitive(groupId))) }
+    fun setTabGroupColor(groupId: String, colorArgb: Long) {
+        dispatchRust("set_tab_group_color", mapOf("group_id" to JsonPrimitive(groupId), "color_argb" to JsonPrimitive(colorArgb)))
+    }
+    fun deleteTabGroup(groupId: String) { dispatchRust("delete_tab_group", mapOf("group_id" to JsonPrimitive(groupId))) }
+
+    fun enableSplitScreen(secondaryTabId: String? = null, secondaryUrl: String? = null) {
+        dispatchRust(
+            "enable_split_screen",
+            buildMap {
+                if (secondaryTabId != null) put("secondary_tab_id", JsonPrimitive(secondaryTabId))
+                if (secondaryUrl != null) put("secondary_url", JsonPrimitive(secondaryUrl))
+            }
+        )
+        _sidebarOpen.value = false
+    }
+    fun disableSplitScreen() { dispatchRust("disable_split_screen") }
+    fun swapSplitScreenPanes() { dispatchRust("swap_split_screen_panes") }
+    fun setSplitRatio(ratio: Float) { dispatchRust("set_split_ratio", mapOf("ratio" to JsonPrimitive(ratio))) }
+    fun setFocusedSplitPane(pane: Int) { dispatchRust("set_focused_split_pane", mapOf("pane" to JsonPrimitive(pane))) }
+
+    // --- Extensions ---
+    fun installExtension(id: String) { dispatchRust("install_extension", mapOf("id" to JsonPrimitive(id))) }
+    fun toggleExtension(id: String) { dispatchRust("toggle_extension", mapOf("id" to JsonPrimitive(id))) }
+    fun uninstallExtension(id: String) { dispatchRust("uninstall_extension", mapOf("id" to JsonPrimitive(id))) }
+    fun addCustomExtension(name: String, desc: String, host: String, js: String, css: String) {
+        dispatchRust(
+            "add_custom_extension",
+            mapOf(
+                "name" to JsonPrimitive(name),
+                "description" to JsonPrimitive(desc),
+                "host_pattern" to JsonPrimitive(host),
+                "content_js" to JsonPrimitive(js),
+                "content_css" to JsonPrimitive(css)
+            )
+        )
     }
 
-    fun navigateTo(input: String, tabId: String = _snapshot.value.activeTabId) {
+    // --- Theme Studio ---
+    fun applyThemePreset(id: String) { dispatchRust("apply_custom_theme_preset", mapOf("id" to JsonPrimitive(id))) }
+    fun saveCustomThemePreset(
+        name: String, primary: Long, secondary: Long, surface: Long,
+        intensity: Float, refraction: Float, radiusDp: Float, isDark: Boolean
+    ) {
+        dispatchRust(
+            "save_custom_theme_preset",
+            mapOf(
+                "name" to JsonPrimitive(name),
+                "primary_argb" to JsonPrimitive(primary),
+                "secondary_argb" to JsonPrimitive(secondary),
+                "surface_argb" to JsonPrimitive(surface),
+                "glass_intensity" to JsonPrimitive(intensity),
+                "glass_refraction" to JsonPrimitive(refraction),
+                "corner_radius_dp" to JsonPrimitive(radiusDp),
+                "is_dark" to JsonPrimitive(isDark)
+            )
+        )
+    }
+    fun deleteCustomThemePreset(id: String) { dispatchRust("delete_custom_theme_preset", mapOf("id" to JsonPrimitive(id))) }
+
+    // --- Reading List, Quick Notes, QR, App Mode ---
+    fun addActiveToReadingList() {
+        val tab = _snapshot.value.focusedTab
+        if (tab.isStartPage || tab.url.isBlank()) return
+        dispatchRust("add_to_reading_list", mapOf("title" to JsonPrimitive(tab.title), "url" to JsonPrimitive(tab.url), "excerpt" to JsonPrimitive(VeyraNative.formatDisplayHost(tab.url))))
+    }
+    fun toggleReadingListRead(id: Long) { dispatchRust("toggle_reading_list_read", mapOf("id" to JsonPrimitive(id))) }
+    fun deleteReadingListItem(id: Long) { dispatchRust("delete_reading_list_item", mapOf("id" to JsonPrimitive(id))) }
+
+    fun upsertQuickNote(id: Long?, title: String, content: String, attachedUrl: String?, pinned: Boolean) {
+        dispatchRust(
+            "upsert_quick_note",
+            buildMap {
+                put("id", if (id == null) JsonNull else JsonPrimitive(id))
+                put("title", JsonPrimitive(title))
+                put("content", JsonPrimitive(content))
+                put("attached_url", if (attachedUrl == null) JsonNull else JsonPrimitive(attachedUrl))
+                put("pinned", JsonPrimitive(pinned))
+            }
+        )
+    }
+    fun deleteQuickNote(id: Long) { dispatchRust("delete_quick_note", mapOf("id" to JsonPrimitive(id))) }
+
+    fun generateQr(content: String): QrMatrix? = VeyraNative.generateQr(content)
+
+    fun toggleAppMode(tabId: String = _snapshot.value.focusedTab.id) {
+        val tab = _snapshot.value.tabs.firstOrNull { it.id == tabId } ?: return
+        val next = !tab.isAppMode
+        dispatchTabPatch(tabId, isAppMode = next)
+        showToast(if (next) "Website App Mode enabled" else "Exited App Mode")
+    }
+
+    fun installWebsiteAsAppShortcut() {
+        val tab = _snapshot.value.focusedTab
+        if (tab.isStartPage || tab.url.isBlank()) return
+        onPinWebsiteAppShortcut?.invoke(tab.title, tab.url)
+    }
+
+    // --- Navigation ---
+    fun navigateTo(input: String, tabId: String = _snapshot.value.focusedTab.id) {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return
         clearSuggestions()
@@ -293,13 +440,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun goHome(tabId: String = _snapshot.value.activeTabId) {
+    fun goHome(tabId: String = _snapshot.value.focusedTab.id) {
         _readerArticle.value = null
         _autofillCandidates.value = emptyList()
         dispatchRust("go_home", mapOf("tab_id" to JsonPrimitive(tabId)))
     }
 
-    fun goBack(tabId: String = _snapshot.value.activeTabId): Boolean {
+    fun goBack(tabId: String = _snapshot.value.focusedTab.id): Boolean {
         val tab = _snapshot.value.tabs.firstOrNull { it.id == tabId } ?: return false
         if (tab.isReaderModeActive) {
             dispatchTabPatch(tabId, isReaderActive = false)
@@ -316,26 +463,27 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         return true
     }
 
-    fun goForward(tabId: String = _snapshot.value.activeTabId) {
+    fun goForward(tabId: String = _snapshot.value.focusedTab.id) {
         val wv = webViewPool.findWebView(tabId) ?: return
         if (wv.canGoForward()) wv.goForward()
     }
 
-    fun reloadOrStop(tabId: String = _snapshot.value.activeTabId) {
+    fun reloadOrStop(tabId: String = _snapshot.value.focusedTab.id) {
         val tab = _snapshot.value.tabs.firstOrNull { it.id == tabId } ?: return
         if (tab.isStartPage) return
         val wv = webViewPool.findWebView(tabId) ?: return
         if (tab.isLoading) wv.stopLoading() else wv.reload()
     }
 
-    fun toggleDesktopMode(tabId: String = _snapshot.value.activeTabId) {
+    fun toggleDesktopMode(tabId: String = _snapshot.value.focusedTab.id) {
         val tab = _snapshot.value.tabs.firstOrNull { it.id == tabId } ?: return
         val next = !tab.isDesktopMode
         dispatchTabPatch(tabId, isDesktopMode = next)
         webViewPool.applyDesktopMode(tabId, next)
+        showToast(if (next) "Desktop site enabled" else "Mobile site restored")
     }
 
-    fun adjustZoom(deltaPercent: Int, reset: Boolean = false, tabId: String = _snapshot.value.activeTabId) {
+    fun adjustZoom(deltaPercent: Int, reset: Boolean = false, tabId: String = _snapshot.value.focusedTab.id) {
         val snap = _snapshot.value
         val tab = snap.tabs.firstOrNull { it.id == tabId } ?: return
         val target = if (reset) snap.settings.defaultZoomPercent else (tab.zoomPercent + deltaPercent).coerceIn(50, 200)
@@ -343,7 +491,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         webViewPool.applyZoom(tabId, target)
     }
 
-    fun toggleReaderMode(tabId: String = _snapshot.value.activeTabId) {
+    fun toggleReaderMode(tabId: String = _snapshot.value.focusedTab.id) {
         val tab = _snapshot.value.tabs.firstOrNull { it.id == tabId } ?: return
         if (tab.isReaderModeActive) {
             dispatchTabPatch(tabId, isReaderActive = false)
@@ -362,94 +510,60 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun translateCurrentPage(targetLangCode: String, tabId: String = _snapshot.value.activeTabId) {
+    fun translateCurrentPage(targetLangCode: String, tabId: String = _snapshot.value.focusedTab.id) {
         val wv = webViewPool.findWebView(tabId) ?: return
         viewModelScope.launch {
             dispatchTabPatch(tabId, isLoading = true)
             val ok = PageTranslator.translateActivePage(wv, targetLangCode)
-            dispatchTabPatch(
-                tabId,
-                isLoading = false,
-                isTranslated = ok,
-                translatedLanguage = if (ok) targetLangCode else null
-            )
+            dispatchTabPatch(tabId, isLoading = false, isTranslated = ok, translatedLanguage = if (ok) targetLangCode else null)
             showToast(if (ok) "Page translated" else "Could not translate page")
         }
     }
 
-    fun restoreOriginalLanguage(tabId: String = _snapshot.value.activeTabId) {
+    fun restoreOriginalLanguage(tabId: String = _snapshot.value.focusedTab.id) {
         val wv = webViewPool.findWebView(tabId) ?: return
         wv.evaluateJavascript(PageTranslator.RESTORE_ORIGINAL_JS, null)
         dispatchTabPatch(tabId, isTranslated = false, translatedLanguage = null)
     }
 
-    fun toggleBookmarkActive() {
-        dispatchRust("toggle_bookmark_active")
-    }
-
+    fun toggleBookmarkActive() { dispatchRust("toggle_bookmark_active") }
     fun addBookmark(title: String, url: String, folder: String) {
-        dispatchRust(
-            "add_bookmark",
-            mapOf("title" to JsonPrimitive(title), "url" to JsonPrimitive(url), "folder" to JsonPrimitive(folder))
-        )
+        dispatchRust("add_bookmark", mapOf("title" to JsonPrimitive(title), "url" to JsonPrimitive(url), "folder" to JsonPrimitive(folder)))
     }
-
-    fun deleteBookmark(id: Long) {
-        dispatchRust("delete_bookmark", mapOf("id" to JsonPrimitive(id)))
-    }
-
-    fun importBookmarksHtml(html: String) {
-        dispatchRust("import_bookmarks_html", mapOf("html" to JsonPrimitive(html)))
-    }
-
+    fun deleteBookmark(id: Long) { dispatchRust("delete_bookmark", mapOf("id" to JsonPrimitive(id))) }
+    fun importBookmarksHtml(html: String) { dispatchRust("import_bookmarks_html", mapOf("html" to JsonPrimitive(html))) }
     fun exportBookmarksHtml(): String = VeyraNative.exportBookmarksHtml()
+    fun exportFullBackupJson(): String = VeyraNative.exportFullBackupJson()
+    fun importFullBackupJson(json: String) { dispatchRust("import_full_backup_json", mapOf("json" to JsonPrimitive(json))) }
 
-    fun deleteHistoryItem(id: Long) {
-        dispatchRust("delete_history_item", mapOf("id" to JsonPrimitive(id)))
-    }
-
-    fun clearHistorySince(sinceMs: Long) {
-        dispatchRust("clear_history_since", mapOf("since_ms" to JsonPrimitive(sinceMs)))
-    }
+    fun deleteHistoryItem(id: Long) { dispatchRust("delete_history_item", mapOf("id" to JsonPrimitive(id))) }
+    fun clearHistorySince(sinceMs: Long) { dispatchRust("clear_history_since", mapOf("since_ms" to JsonPrimitive(sinceMs))) }
 
     fun addShortcut(title: String, url: String, colorHex: Long) {
-        dispatchRust(
-            "add_shortcut",
-            mapOf("title" to JsonPrimitive(title), "url" to JsonPrimitive(url), "color_hex" to JsonPrimitive(colorHex))
-        )
+        dispatchRust("add_shortcut", mapOf("title" to JsonPrimitive(title), "url" to JsonPrimitive(url), "color_hex" to JsonPrimitive(colorHex)))
     }
-
-    fun deleteShortcut(id: Long) {
-        dispatchRust("delete_shortcut", mapOf("id" to JsonPrimitive(id)))
-    }
+    fun deleteShortcut(id: Long) { dispatchRust("delete_shortcut", mapOf("id" to JsonPrimitive(id))) }
 
     fun upsertSitePermission(permission: SitePermission) {
         dispatchRust("upsert_site_permission", mapOf("permission" to VeyraNative.json.encodeToJsonElement(permission)))
     }
+    fun deleteSitePermission(origin: String) { dispatchRust("delete_site_permission", mapOf("origin" to JsonPrimitive(origin))) }
 
-    fun deleteSitePermission(origin: String) {
-        dispatchRust("delete_site_permission", mapOf("origin" to JsonPrimitive(origin)))
+    fun startManualDownload(url: String) {
+        val normalized = if (url.contains("://")) url.trim() else "https://${url.trim()}"
+        downloadManager.enqueueDownload(normalized)
+        showToast("Added to download queue")
     }
-
     fun deleteDownload(item: DownloadItem) {
+        downloadManager.cancelDownload(item)
         dispatchRust("delete_download", mapOf("id" to JsonPrimitive(item.id)))
     }
-
-    fun clearDownloads() {
-        dispatchRust("clear_downloads")
-    }
+    fun clearDownloads() { dispatchRust("clear_downloads") }
 
     fun saveCredential(origin: String, username: String, password: String) {
-        dispatchRust(
-            "save_credential",
-            mapOf("origin" to JsonPrimitive(origin), "username" to JsonPrimitive(username), "password" to JsonPrimitive(password))
-        )
+        dispatchRust("save_credential", mapOf("origin" to JsonPrimitive(origin), "username" to JsonPrimitive(username), "password" to JsonPrimitive(password)))
     }
-
-    fun deleteCredential(id: String) {
-        dispatchRust("delete_credential", mapOf("id" to JsonPrimitive(id)))
-    }
-
+    fun deleteCredential(id: String) { dispatchRust("delete_credential", mapOf("id" to JsonPrimitive(id))) }
     fun saveAutofillProfile(profile: AutofillProfile) {
         dispatchRust("save_autofill_profile", mapOf("profile" to VeyraNative.json.encodeToJsonElement(profile)))
     }
@@ -458,15 +572,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val prevBg = _snapshot.value.settings.background
         val updated = transform(_snapshot.value.settings)
         dispatchRust("update_settings", mapOf("settings" to VeyraNative.json.encodeToJsonElement(updated)))
-        if (updated.background != prevBg) {
-            refreshBackgroundPalette(updated.background)
-        }
+        if (updated.background != prevBg) refreshBackgroundPalette(updated.background)
     }
-
-    fun updateBackgroundConfig(transform: (BackgroundConfig) -> BackgroundConfig) {
-        updateSettings { it.copy(background = transform(it.background)) }
-    }
-
+    fun updateBackgroundConfig(transform: (BackgroundConfig) -> BackgroundConfig) { updateSettings { it.copy(background = transform(it.background)) } }
     fun resetSettings() {
         val snap = dispatchRust("reset_settings")
         refreshBackgroundPalette(snap.settings.background)
@@ -475,11 +583,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun addCustomSearchEngine(name: String, template: String) {
         dispatchRust("add_custom_search_engine", mapOf("name" to JsonPrimitive(name), "template" to JsonPrimitive(template)))
     }
-
-    fun deleteCustomSearchEngine(id: String) {
-        dispatchRust("delete_custom_search_engine", mapOf("id" to JsonPrimitive(id)))
-    }
-
+    fun deleteCustomSearchEngine(id: String) { dispatchRust("delete_custom_search_engine", mapOf("id" to JsonPrimitive(id))) }
     fun updateWeatherCity(city: String) {
         updateSettings { it.copy(widgets = it.widgets.copy(weatherCity = city)) }
         refreshWeather(city)
@@ -511,12 +615,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun toggleFullscreen() {
-        _isFullscreen.value = !_isFullscreen.value
-    }
+    fun toggleFullscreen() { _isFullscreen.value = !_isFullscreen.value }
 
     fun setFindActive(active: Boolean) {
-        val wv = webViewPool.findWebView(_snapshot.value.activeTabId)
+        val wv = webViewPool.findWebView(_snapshot.value.focusedTab.id)
         if (!active) {
             wv?.clearMatches()
             _findState.value = FindInPageState()
@@ -526,7 +628,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateFindQuery(query: String) {
-        val wv = webViewPool.findWebView(_snapshot.value.activeTabId)
+        val wv = webViewPool.findWebView(_snapshot.value.focusedTab.id)
         _findState.update { it.copy(query = query) }
         if (wv == null || query.isBlank()) {
             wv?.clearMatches()
@@ -546,16 +648,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         wv.findAllAsync(query)
     }
 
-    fun findNext(forward: Boolean) {
-        webViewPool.findWebView(_snapshot.value.activeTabId)?.findNext(forward)
-    }
+    fun findNext(forward: Boolean) { webViewPool.findWebView(_snapshot.value.focusedTab.id)?.findNext(forward) }
 
     fun evaluateDevToolsJs(script: String, onResult: (String) -> Unit) {
-        val wv = webViewPool.findWebView(_snapshot.value.activeTabId)
-        if (wv == null) {
-            onResult("No active web page")
-            return
-        }
+        val wv = webViewPool.findWebView(_snapshot.value.focusedTab.id)
+        if (wv == null) { onResult("No active web page"); return }
         onConsoleLog("LOG", "> $script", "DevTools REPL", 0)
         wv.evaluateJavascript(script) { raw ->
             val clean = VeyraWebViewPool.unquoteJsString(raw)
@@ -572,9 +669,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _pendingDownload.value = null
         if (!allow) return
         val tab = _snapshot.value.tabs.firstOrNull { it.id == pending.tabId }
-        downloadManager.enqueueDownload(
-            pending.url, pending.userAgent, pending.contentDisposition, pending.mimeType, tab?.isPrivate == true
-        )
+        downloadManager.enqueueDownload(pending.url, pending.userAgent, pending.contentDisposition, pending.mimeType, tab?.isPrivate == true)
         showToast("Downloading ${pending.fileName}")
     }
 
@@ -585,13 +680,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun applyAutofillCredential(credential: SavedCredential) {
-        val wv = webViewPool.findWebView(_snapshot.value.activeTabId) ?: return
+        val wv = webViewPool.findWebView(_snapshot.value.focusedTab.id) ?: return
         AutofillScripts.fillCredential(wv, credential)
         _autofillCandidates.value = emptyList()
     }
 
     fun applyAutofillProfile() {
-        val wv = webViewPool.findWebView(_snapshot.value.activeTabId) ?: return
+        val wv = webViewPool.findWebView(_snapshot.value.focusedTab.id) ?: return
         AutofillScripts.fillProfile(wv, _snapshot.value.autofillProfile)
         _autofillCandidates.value = emptyList()
     }
@@ -605,8 +700,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (remember) {
             val host = VeyraNative.extractHost(prompt.origin)
             if (host.isNotBlank()) {
-                val existing = _snapshot.value.sitePermissions.firstOrNull { it.origin == host }
-                    ?: SitePermission(origin = host)
+                val existing = _snapshot.value.sitePermissions.firstOrNull { it.origin == host } ?: SitePermission(origin = host)
                 val policy = if (allow) PermissionPolicy.ALLOW else PermissionPolicy.BLOCK
                 val updated = when {
                     prompt.permissionType.contains("Location", true) -> existing.copy(locationPolicy = policy)
@@ -619,18 +713,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun proceedPastSafeBrowsingWarning(tabId: String = _snapshot.value.activeTabId) {
+    fun proceedPastSafeBrowsingWarning(tabId: String = _snapshot.value.focusedTab.id) {
         val tab = _snapshot.value.tabs.firstOrNull { it.id == tabId } ?: return
         val threatUrl = tab.safeBrowsingThreatUrl ?: return
         dispatchTabPatch(tabId, clearThreat = true, url = threatUrl)
         webViewPool.loadUrl(tabId, threatUrl)
     }
 
-    fun allowBlockedPopupOnce(tabId: String = _snapshot.value.activeTabId) {
+    fun allowBlockedPopupOnce(tabId: String = _snapshot.value.focusedTab.id) {
         val tab = _snapshot.value.tabs.firstOrNull { it.id == tabId } ?: return
         val url = tab.lastBlockedPopupUrl
         dispatchTabPatch(tabId, clearPopupBanner = true)
         if (!url.isNullOrBlank()) createNewTab(url = url, isPrivate = tab.isPrivate, inBackground = false)
+    }
+
+    fun dismissPopupBanner(tabId: String = _snapshot.value.focusedTab.id) {
+        dispatchTabPatch(tabId, clearPopupBanner = true)
     }
 
     fun saveCustomBackgroundMedia(uri: Uri, isVideo: Boolean) {
@@ -646,11 +744,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }.getOrDefault(false)
             if (copied) {
                 updateBackgroundConfig { bg ->
-                    if (isVideo) {
-                        bg.copy(type = com.veyra.browser.rust.BackgroundType.VIDEO, customVideoPath = dest.absolutePath)
-                    } else {
-                        bg.copy(type = com.veyra.browser.rust.BackgroundType.CUSTOM_IMAGE, customImagePath = dest.absolutePath)
-                    }
+                    if (isVideo) bg.copy(type = com.veyra.browser.rust.BackgroundType.VIDEO, customVideoPath = dest.absolutePath)
+                    else bg.copy(type = com.veyra.browser.rust.BackgroundType.CUSTOM_IMAGE, customImagePath = dest.absolutePath)
                 }
                 showToast(if (isVideo) "Video background applied" else "Custom wallpaper applied")
             }
@@ -696,6 +791,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         isReaderAvailable: Boolean? = null,
         isReaderActive: Boolean? = null,
         isDesktopMode: Boolean? = null,
+        isAppMode: Boolean? = null,
         zoomPercent: Int? = null,
         safeBrowsingThreatUrl: String? = null,
         clearThreat: Boolean = false,
@@ -717,6 +813,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 if (isReaderAvailable != null) put("is_reader_available", JsonPrimitive(isReaderAvailable))
                 if (isReaderActive != null) put("is_reader_active", JsonPrimitive(isReaderActive))
                 if (isDesktopMode != null) put("is_desktop_mode", JsonPrimitive(isDesktopMode))
+                if (isAppMode != null) put("is_app_mode", JsonPrimitive(isAppMode))
                 if (zoomPercent != null) put("zoom_percent", JsonPrimitive(zoomPercent))
                 if (safeBrowsingThreatUrl != null) put("safe_browsing_threat_url", JsonPrimitive(safeBrowsingThreatUrl))
                 put("clear_threat", JsonPrimitive(clearThreat))
@@ -728,7 +825,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    // --- WebViewCallbacks ---
     override fun onPageStateChanged(
         tabId: String, url: String?, title: String?, isLoading: Boolean?, progress: Int?,
         canGoBack: Boolean?, canGoForward: Boolean?, isReaderAvailable: Boolean?,
@@ -752,24 +848,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     override fun onNetworkLog(url: String, method: String, resourceType: String, blocked: Boolean) {
         dispatchRust(
             "log_network",
-            mapOf(
-                "url" to JsonPrimitive(url),
-                "method" to JsonPrimitive(method),
-                "resource_type" to JsonPrimitive(resourceType),
-                "blocked" to JsonPrimitive(blocked)
-            )
+            mapOf("url" to JsonPrimitive(url), "method" to JsonPrimitive(method), "resource_type" to JsonPrimitive(resourceType), "blocked" to JsonPrimitive(blocked))
         )
     }
 
     override fun onConsoleLog(level: String, message: String, source: String, line: Int) {
         dispatchRust(
             "log_console",
-            mapOf(
-                "level" to JsonPrimitive(level),
-                "message" to JsonPrimitive(message),
-                "source" to JsonPrimitive(source),
-                "line" to JsonPrimitive(line)
-            )
+            mapOf("level" to JsonPrimitive(level), "message" to JsonPrimitive(message), "source" to JsonPrimitive(source), "line" to JsonPrimitive(line))
         )
     }
 
@@ -793,13 +879,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     override fun onShowFileChooser(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = callback
-        return runCatching {
-            onLaunchFilePicker?.invoke(params.createIntent())
-            true
-        }.getOrElse {
-            fileChooserCallback = null
-            false
-        }
+        return runCatching { onLaunchFilePicker?.invoke(params.createIntent()); true }
+            .getOrElse { fileChooserCallback = null; false }
     }
 
     override fun onSitePermissionPrompt(origin: String, permissionType: String, onDecision: (Boolean, Boolean) -> Unit) {
@@ -840,9 +921,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         return runCatching {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
             val conn = (URL(template.replace("%s", encoded)).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 2500
-                readTimeout = 2500
-                setRequestProperty("User-Agent", "Mozilla/5.0")
+                connectTimeout = 2500; readTimeout = 2500; setRequestProperty("User-Agent", "Mozilla/5.0")
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }.trim()
             conn.disconnect()

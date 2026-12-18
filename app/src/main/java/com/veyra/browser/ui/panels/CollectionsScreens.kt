@@ -5,7 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -33,6 +36,8 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -52,6 +57,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +70,7 @@ import com.veyra.browser.rust.DownloadItem
 import com.veyra.browser.rust.DownloadStatus
 import com.veyra.browser.rust.HistoryItem
 import com.veyra.browser.rust.SavedCredential
+import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
 import com.veyra.browser.ui.theme.LocalVeyraPalette
 import kotlinx.coroutines.launch
@@ -346,6 +355,9 @@ fun HistoryScreen(
 @Composable
 fun DownloadsScreen(
     downloads: List<DownloadItem>,
+    onStartManualDownload: (String) -> Unit,
+    onPauseDownload: (DownloadItem) -> Unit,
+    onResumeDownload: (DownloadItem) -> Unit,
     onOpenFile: (DownloadItem) -> Unit,
     onCancelDownload: (DownloadItem) -> Unit,
     onDeleteDownload: (DownloadItem) -> Unit,
@@ -353,9 +365,15 @@ fun DownloadsScreen(
     onClose: () -> Unit
 ) {
     val palette = LocalVeyraPalette.current
+    var linkInput by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("All") }
+    val categories = listOf("All", "Images", "Videos", "Applications", "Archives", "PDFs", "Presentations", "Other")
+    val filtered = remember(downloads, selectedCategory) {
+        if (selectedCategory == "All") downloads else downloads.filter { it.category == selectedCategory }
+    }
 
     PanelScaffold(
-        title = "Downloads",
+        title = "Download Manager",
         onClose = onClose,
         actions = {
             IconButton(onClick = onClearAll) {
@@ -363,59 +381,145 @@ fun DownloadsScreen(
             }
         }
     ) {
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (downloads.isEmpty()) {
-                item {
-                    Text("No downloads yet.", color = palette.textMuted, modifier = Modifier.padding(16.dp))
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Link input bar (inspired by Image 5)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = linkInput,
+                    onValueChange = { linkInput = it },
+                    placeholder = { Text("Enter a link to download…") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                AdaptivePrimaryButton(
+                    label = "Get",
+                    icon = Icons.Rounded.FileDownload,
+                    onClick = {
+                        if (linkInput.isNotBlank()) {
+                            onStartManualDownload(linkInput.trim())
+                            linkInput = ""
+                        }
+                    },
+                    cornerRadius = 14.dp
+                )
+            }
+
+            // Category filter strip (Images, Videos, Apps, Archives, PDFs, Presentations)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(categories) { cat ->
+                    val count = if (cat == "All") downloads.size else downloads.count { it.category == cat }
+                    val sel = cat == selectedCategory
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (sel) palette.accentPrimary else Color.Black.copy(alpha = 0.25f))
+                            .border(1.dp, if (sel) Color.White.copy(alpha = 0.35f) else palette.hairline, RoundedCornerShape(14.dp))
+                            .clickable { selectedCategory = cat }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (count > 0) "$cat ($count)" else cat,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (sel) palette.onAccent else palette.textPrimary
+                        )
+                    }
                 }
             }
-            items(downloads, key = { it.id }) { dl ->
-                LiquidGlassBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
-                    onClick = { if (dl.status == DownloadStatus.COMPLETED) onOpenFile(dl) }
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(dl.fileName, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(dl.url, style = MaterialTheme.typography.labelSmall, color = palette.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    text = "${dl.status.name} · ${formatBytes(dl.downloadedBytes)}" +
-                                        if (dl.totalBytes > 0) " / ${formatBytes(dl.totalBytes)}" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = when (dl.status) {
-                                        DownloadStatus.COMPLETED -> palette.success
-                                        DownloadStatus.FAILED, DownloadStatus.CANCELLED -> palette.danger
-                                        else -> palette.accentPrimary
+
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                if (filtered.isEmpty()) {
+                    item { Text("No downloads in \"$selectedCategory\".", color = palette.textMuted, modifier = Modifier.padding(16.dp)) }
+                }
+                items(filtered, key = { it.id }) { dl ->
+                    LiquidGlassBox(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp,
+                        onClick = { if (dl.status == DownloadStatus.COMPLETED) onOpenFile(dl) }
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(dl.fileName, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val speedStr = if (dl.speedBps > 0) " · ${formatBytes(dl.speedBps)}/s" else ""
+                                    val etaStr = if (dl.etaSeconds > 0) " · ${dl.etaSeconds}s left" else ""
+                                    Text(
+                                        text = "${dl.status.name} · ${formatBytes(dl.downloadedBytes)}" +
+                                            (if (dl.totalBytes > 0) " / ${formatBytes(dl.totalBytes)}" else "") +
+                                            speedStr + etaStr,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when (dl.status) {
+                                            DownloadStatus.COMPLETED -> palette.success
+                                            DownloadStatus.PAUSED -> palette.warning
+                                            DownloadStatus.FAILED, DownloadStatus.CANCELLED -> palette.danger
+                                            else -> palette.accentPrimary
+                                        }
+                                    )
+                                }
+                                when (dl.status) {
+                                    DownloadStatus.RUNNING, DownloadStatus.PENDING -> {
+                                        IconButton(onClick = { onPauseDownload(dl) }) {
+                                            Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = palette.warning)
+                                        }
+                                        IconButton(onClick = { onCancelDownload(dl) }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = palette.danger)
+                                        }
                                     }
+                                    DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
+                                        IconButton(onClick = { onResumeDownload(dl) }) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = palette.accentPrimary)
+                                        }
+                                        IconButton(onClick = { onDeleteDownload(dl) }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = palette.textMuted)
+                                        }
+                                    }
+                                    else -> {
+                                        if (dl.status == DownloadStatus.COMPLETED) {
+                                            IconButton(onClick = { onOpenFile(dl) }) {
+                                                Icon(Icons.Rounded.OpenInNew, contentDescription = "Open", tint = palette.accentPrimary)
+                                            }
+                                        }
+                                        IconButton(onClick = { onDeleteDownload(dl) }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = palette.textMuted)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (dl.status == DownloadStatus.RUNNING || dl.status == DownloadStatus.PAUSED) {
+                                val progress = if (dl.totalBytes > 0) (dl.downloadedBytes.toFloat() / dl.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    color = palette.accentPrimary,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
-                            if (dl.status == DownloadStatus.RUNNING || dl.status == DownloadStatus.PENDING) {
-                                IconButton(onClick = { onCancelDownload(dl) }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = palette.warning)
-                                }
-                            } else {
-                                if (dl.status == DownloadStatus.COMPLETED) {
-                                    IconButton(onClick = { onOpenFile(dl) }) {
-                                        Icon(Icons.Rounded.OpenInNew, contentDescription = "Open", tint = palette.accentPrimary)
+
+                            // Speed graph sparkline (inspired by Image 5)
+                            if (dl.speedHistory.size >= 2) {
+                                val maxSpd = dl.speedHistory.maxOrNull()?.coerceAtLeast(1L) ?: 1L
+                                Canvas(modifier = Modifier.fillMaxWidth().height(22.dp)) {
+                                    val path = Path()
+                                    val stepX = size.width / (dl.speedHistory.size - 1).coerceAtLeast(1)
+                                    dl.speedHistory.forEachIndexed { idx, spd ->
+                                        val x = idx * stepX
+                                        val y = size.height - (spd.toFloat() / maxSpd.toFloat()) * size.height * 0.85f
+                                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
                                     }
-                                }
-                                IconButton(onClick = { onDeleteDownload(dl) }) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = palette.textMuted)
+                                    drawPath(path = path, color = palette.accentSecondary, style = Stroke(width = 2.dp.toPx()))
                                 }
                             }
-                        }
-                        if (dl.status == DownloadStatus.RUNNING && dl.totalBytes > 0) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LinearProgressIndicator(
-                                progress = { (dl.downloadedBytes.toFloat() / dl.totalBytes.toFloat()).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
                 }

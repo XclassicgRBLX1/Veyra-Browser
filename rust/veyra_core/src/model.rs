@@ -149,6 +149,9 @@ pub struct StartPageWidgetsConfig {
     pub show_bookmarks: bool,
     pub show_recently_visited: bool,
     pub show_privacy_stats: bool,
+    pub show_reading_list_card: bool,
+    pub show_quick_notes_card: bool,
+    pub custom_greeting: String,
 }
 
 impl Default for StartPageWidgetsConfig {
@@ -163,6 +166,9 @@ impl Default for StartPageWidgetsConfig {
             show_bookmarks: true,
             show_recently_visited: true,
             show_privacy_stats: true,
+            show_reading_list_card: true,
+            show_quick_notes_card: false,
+            custom_greeting: String::new(),
         }
     }
 }
@@ -248,15 +254,53 @@ impl SearchEngine {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct CustomThemePreset {
+    pub id: String,
+    pub name: String,
+    pub primary_argb: u32,
+    pub secondary_argb: u32,
+    pub surface_argb: u32,
+    pub glass_intensity: f32,
+    pub glass_refraction: f32,
+    pub corner_radius_dp: f32,
+    pub is_dark: bool,
+}
+
+impl Default for CustomThemePreset {
+    fn default() -> Self {
+        Self {
+            id: "veyra_default".into(),
+            name: "Veyra Obsidian".into(),
+            primary_argb: 0xFFD95BFF,
+            secondary_argb: 0xFF6B8CFF,
+            surface_argb: 0xFF10141B,
+            glass_intensity: 0.84,
+            glass_refraction: 0.72,
+            corner_radius_dp: 18.0,
+            is_dark: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrowserSettings {
     pub theme_mode: ThemeMode,
     pub accent_preset: AccentPreset,
     pub auto_match_background_buttons: bool,
+    pub custom_theme_id: Option<String>,
+    pub custom_primary_argb: Option<u32>,
+    pub custom_secondary_argb: Option<u32>,
+    pub custom_surface_argb: Option<u32>,
+    pub custom_corner_radius_dp: f32,
     pub glass_intensity: f32,
     pub glass_refraction_strength: f32,
     pub glass_blur_enabled: bool,
     pub address_bar_position: AddressBarPosition,
     pub compact_toolbar: bool,
+    pub show_sidebar_button: bool,
+    pub show_home_button: bool,
+    pub show_forward_button: bool,
 
     pub background: BackgroundConfig,
     pub widgets: StartPageWidgetsConfig,
@@ -278,6 +322,7 @@ pub struct BrowserSettings {
     pub clear_cookies_on_exit: bool,
 
     pub ask_before_dangerous_downloads: bool,
+    pub max_concurrent_downloads: usize,
     pub show_bookmarks_on_start_page: bool,
 
     pub startup_behavior: StartupBehavior,
@@ -305,11 +350,19 @@ impl Default for BrowserSettings {
             theme_mode: ThemeMode::Dark,
             accent_preset: AccentPreset::Violet,
             auto_match_background_buttons: true,
+            custom_theme_id: None,
+            custom_primary_argb: None,
+            custom_secondary_argb: None,
+            custom_surface_argb: None,
+            custom_corner_radius_dp: 18.0,
             glass_intensity: 0.84,
             glass_refraction_strength: 0.72,
             glass_blur_enabled: true,
             address_bar_position: AddressBarPosition::Bottom,
             compact_toolbar: false,
+            show_sidebar_button: true,
+            show_home_button: true,
+            show_forward_button: true,
             background: BackgroundConfig::default(),
             widgets: StartPageWidgetsConfig::default(),
             selected_search_engine_id: "duckduckgo".into(),
@@ -327,13 +380,14 @@ impl Default for BrowserSettings {
             clear_history_on_exit: false,
             clear_cookies_on_exit: false,
             ask_before_dangerous_downloads: true,
+            max_concurrent_downloads: 2,
             show_bookmarks_on_start_page: true,
             startup_behavior: StartupBehavior::StartPage,
             custom_homepage_url: "https://duckduckgo.com".into(),
             tab_layout_style: TabLayoutStyle::Grid,
             open_new_tabs_in_background: false,
             auto_hibernate_inactive_tabs: true,
-            max_live_webviews: 5, // Low-RAM Android optimization
+            max_live_webviews: 5,
             confirm_close_all_tabs: true,
             lite_mode_enabled: false,
             preload_pages_enabled: true,
@@ -362,10 +416,163 @@ impl BrowserSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub icon_name: String,
+    pub color_argb: u32,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            id: "ws_personal".into(),
+            name: "Personal".into(),
+            icon_name: "Home".into(),
+            color_argb: 0xFFD95BFF,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TabGroup {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub color_argb: u32,
+    pub collapsed: bool,
+    pub workspace_id: String,
+}
+
+impl Default for TabGroup {
+    fn default() -> Self {
+        Self {
+            id: "grp_general".into(),
+            name: "General".into(),
+            category: "Custom".into(),
+            color_argb: 0xFF6B8CFF,
+            collapsed: false,
+            workspace_id: "ws_personal".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SplitScreenState {
+    pub enabled: bool,
+    pub secondary_tab_id: Option<String>,
+    pub split_ratio: f32,
+    pub focused_pane: u8, // 0 = primary, 1 = secondary
+}
+
+impl Default for SplitScreenState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            secondary_tab_id: None,
+            split_ratio: 0.5,
+            focused_pane: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowserExtension {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub description: String,
+    pub version: String,
+    pub rating: f32,
+    pub category: String,
+    pub installed: bool,
+    pub enabled: bool,
+    pub host_pattern: String,
+    pub content_js: String,
+    pub content_css: String,
+}
+
+impl Default for BrowserExtension {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            author: String::new(),
+            description: String::new(),
+            version: "1.0.0".into(),
+            rating: 4.8,
+            category: "Utility".into(),
+            installed: false,
+            enabled: false,
+            host_pattern: "*".into(),
+            content_js: String::new(),
+            content_css: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReadingListItem {
+    pub id: u64,
+    pub title: String,
+    pub url: String,
+    pub excerpt: String,
+    pub is_read: bool,
+    pub added_at: u64,
+}
+
+impl Default for ReadingListItem {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            title: String::new(),
+            url: String::new(),
+            excerpt: String::new(),
+            is_read: false,
+            added_at: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickNote {
+    pub id: u64,
+    pub title: String,
+    pub content: String,
+    pub attached_url: Option<String>,
+    pub pinned: bool,
+    pub updated_at: u64,
+}
+
+impl Default for QuickNote {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            title: String::new(),
+            content: String::new(),
+            attached_url: None,
+            pinned: false,
+            updated_at: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrowserTab {
     pub id: String,
     pub title: String,
     pub url: String,
+    pub workspace_id: String,
+    pub group_id: Option<String>,
+    pub is_pinned: bool,
+    pub is_app_mode: bool,
     pub is_private: bool,
     pub is_start_page: bool,
     pub can_go_back: bool,
@@ -384,6 +591,38 @@ pub struct BrowserTab {
     pub translated_language: Option<String>,
     pub last_accessed_at: u64,
     pub is_hibernated: bool,
+}
+
+impl Default for BrowserTab {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            title: "New Tab".into(),
+            url: String::new(),
+            workspace_id: "ws_personal".into(),
+            group_id: None,
+            is_pinned: false,
+            is_app_mode: false,
+            is_private: false,
+            is_start_page: true,
+            can_go_back: false,
+            can_go_forward: false,
+            is_loading: false,
+            progress: 0,
+            zoom_percent: 100,
+            is_desktop_mode: false,
+            is_reader_mode_available: false,
+            is_reader_mode_active: false,
+            blocked_ads_count: 0,
+            blocked_popups_count: 0,
+            last_blocked_popup_url: None,
+            safe_browsing_threat_url: None,
+            is_translated: false,
+            translated_language: None,
+            last_accessed_at: 0,
+            is_hibernated: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -418,23 +657,50 @@ pub struct HistoryItem {
 pub enum DownloadStatus {
     Pending,
     Running,
+    Paused,
     Completed,
     Failed,
     Cancelled,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DownloadItem {
     pub id: u64,
     pub file_name: String,
     pub url: String,
     pub mime_type: String,
+    pub category: String,
     pub total_bytes: i64,
     pub downloaded_bytes: i64,
+    pub speed_bps: i64,
+    pub eta_seconds: i64,
+    pub speed_history: Vec<i64>,
     pub status: DownloadStatus,
+    pub local_path: Option<String>,
     pub local_uri: Option<String>,
-    pub system_download_id: i64,
     pub created_at: u64,
+}
+
+impl Default for DownloadItem {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            file_name: String::new(),
+            url: String::new(),
+            mime_type: "application/octet-stream".into(),
+            category: "Other".into(),
+            total_bytes: 0,
+            downloaded_bytes: 0,
+            speed_bps: 0,
+            eta_seconds: -1,
+            speed_history: Vec::new(),
+            status: DownloadStatus::Pending,
+            local_path: None,
+            local_uri: None,
+            created_at: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

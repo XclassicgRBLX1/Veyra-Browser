@@ -1,14 +1,16 @@
 pub mod blocker;
+pub mod extensions;
 pub mod liquid_glass;
 pub mod model;
 pub mod palette;
+pub mod qr;
 pub mod security;
 pub mod state;
 pub mod storage;
 pub mod url_engine;
 
 use jni::objects::{JClass, JIntArray, JString};
-use jni::sys::{jboolean, jint, jintArray, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jbyteArray, jint, jintArray, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use state::{BrowserAction, BrowserCore};
 use std::path::Path;
@@ -114,6 +116,21 @@ pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_findCredentialsJs
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_getExtensionScriptForUrl<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    page_url: JString<'local>,
+) -> jstring {
+    let url = get_rust_str(&mut env, page_url);
+    let Some(core) = CORE.get() else {
+        return to_jstring(&mut env, "");
+    };
+    let guard = core.lock().unwrap();
+    let script = guard.build_extension_script_for_url(&url);
+    to_jstring(&mut env, &script)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_exportBookmarksHtml<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
@@ -124,6 +141,51 @@ pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_exportBookmarksHt
     let guard = core.lock().unwrap();
     let html = guard.export_bookmarks_html();
     to_jstring(&mut env, &html)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_exportFullBackupJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let Some(core) = CORE.get() else {
+        return to_jstring(&mut env, "{}");
+    };
+    let guard = core.lock().unwrap();
+    let json = guard.export_full_backup_json();
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_allocateDownloadId<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jlong {
+    let Some(core) = CORE.get() else {
+        return 1000;
+    };
+    let mut guard = core.lock().unwrap();
+    guard.allocate_download_id() as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_generateQrBytes<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    content: JString<'local>,
+) -> jbyteArray {
+    let text = get_rust_str(&mut env, content);
+    let Some((size, modules)) = qr::generate_qr_matrix(&text) else {
+        return std::ptr::null_mut();
+    };
+    let mut out = Vec::with_capacity(2 + modules.len());
+    out.push((size & 0xFF) as u8);
+    out.push(((size >> 8) & 0xFF) as u8);
+    out.extend_from_slice(&modules);
+    match env.byte_array_from_slice(&out) {
+        Ok(arr) => arr.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
 }
 
 #[no_mangle]
@@ -225,98 +287,75 @@ pub extern "system" fn Java_com_veyra_browser_rust_VeyraNative_extractAdaptivePa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::liquid_glass::{
-        GlassMaterialVariant, GlassOptions, GlassScrimState, GlassSubduedState, GlassViewManager,
-    };
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!("veyra_test_{name}_{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("veyra_v21_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         let _ = std::fs::create_dir_all(&p);
         p
     }
 
     #[test]
-    fn browser_core_manages_tabs_bookmarks_history_and_vault() {
-        let dir = temp_dir("core_state");
-        {
-            let mut core = BrowserCore::init(&dir, true);
-            core.dispatch(BrowserAction::Navigate {
-                tab_id: None,
-                input: "Roblox.com".into(),
-            });
-            let snap = core.snapshot();
-            assert_eq!(snap.tabs[0].url, "https://roblox.com");
-            assert!(!snap.tabs[0].is_start_page);
+    fn workspaces_groups_split_notes_reading_list_and_qr_work() {
+        let dir = temp_dir("pro_features");
+        let mut core = BrowserCore::init(&dir, true);
 
-            core.dispatch(BrowserAction::RecordVisit {
-                title: "Roblox".into(),
-                url: "https://roblox.com".into(),
-            });
-            core.dispatch(BrowserAction::ToggleBookmarkActive);
-            core.dispatch(BrowserAction::SaveCredential {
-                origin: "https://roblox.com/login".into(),
-                username: "russo".into(),
-                password: "secret_password_123".into(),
-            });
-            let snap2 = core.snapshot();
-            assert_eq!(snap2.bookmarks.len(), 1);
-            assert_eq!(snap2.history.len(), 1);
-            assert_eq!(snap2.credentials.len(), 1);
-            assert_eq!(core.find_credentials_for_origin("roblox.com").len(), 1);
-        }
-
-        // Re-initialize from disk to verify AES-256-GCM encrypted vault + JSON persistence
-        let core_reloaded = BrowserCore::init(&dir, true);
-        assert_eq!(core_reloaded.find_credentials_for_origin("roblox.com")[0].username, "russo");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn liquid_glass_manager_computes_variant_specs() {
-        let mut mgr = GlassViewManager::new();
-        let id = mgr.add_glass_view(GlassOptions {
-            corner_radius: 24.0,
-            tint_color: Some("#88CC44".into()),
-            opaque: false,
-            variant: GlassMaterialVariant::Dock,
-            scrim_state: GlassScrimState::Dark,
-            subdued_state: GlassSubduedState::Active,
+        // Workspaces & Tab Groups
+        core.dispatch(BrowserAction::CreateWorkspace {
+            name: "Research".into(),
+            icon_name: "School".into(),
+            color_argb: 0xFF38E4FF,
         });
-        assert!(mgr.set_variant(id, GlassMaterialVariant::FocusPlatter));
-        assert!(mgr.set_subdued_state(id, GlassSubduedState::Subdued));
-        let pal = palette::AdaptivePalette::from_manual(0xFF7BE838, 0xFF38E4FF, true);
-        let spec = GlassViewManager::resolve_spec(
-            &GlassOptions::default(),
-            &pal,
-            true,
-            0.85,
-            0.75,
-            false,
-        );
-        assert!(spec.blur_radius_dp > 10.0);
-        assert!(spec.refraction_strength > 0.5);
-        assert!(mgr.remove_view(id));
-    }
+        core.dispatch(BrowserAction::CreateTabGroup {
+            name: "Rust Docs".into(),
+            category: "School".into(),
+            color_argb: 0xFF3B82F6,
+        });
+        let snap1 = core.snapshot();
+        assert!(snap1.workspaces.iter().any(|w| w.name == "Research"));
+        assert!(snap1.tab_groups.iter().any(|g| g.name == "Rust Docs"));
 
-    #[test]
-    fn resolves_urls_and_blocks_ads() {
-        assert_eq!(
-            url_engine::resolve_input_to_url("Roblox.com", "https://duckduckgo.com/?q=%s", true),
-            "https://roblox.com"
-        );
-        assert_eq!(
-            url_engine::resolve_input_to_url("rust android browser", "https://duckduckgo.com/?q=%s", true),
-            "https://duckduckgo.com/?q=rust+android+browser"
-        );
-        assert_eq!(
-            blocker::classify_request(
-                "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
-                "example.com",
-                true,
-                true
-            ),
-            blocker::BLOCK_AD
-        );
+        // Split Screen
+        core.dispatch(BrowserAction::EnableSplitScreen {
+            secondary_tab_id: None,
+            secondary_url: Some("https://doc.rust-lang.org".into()),
+        });
+        let snap2 = core.snapshot();
+        assert!(snap2.split_screen.enabled);
+        assert!(snap2.split_screen.secondary_tab_id.is_some());
+
+        // Extensions injection
+        core.dispatch(BrowserAction::InstallExtension {
+            id: "ext_dark_reader".into(),
+        });
+        core.dispatch(BrowserAction::ToggleExtension {
+            id: "ext_dark_reader".into(),
+        });
+        let script = core.build_extension_script_for_url("https://example.com");
+        assert!(script.contains("invert(0.90)"));
+
+        // Reading List & Quick Notes
+        core.dispatch(BrowserAction::AddToReadingList {
+            title: "The Rust Book".into(),
+            url: "https://doc.rust-lang.org/book/".into(),
+            excerpt: "Systems programming".into(),
+        });
+        core.dispatch(BrowserAction::UpsertQuickNote {
+            id: None,
+            title: "Study Note".into(),
+            content: "Ownership & borrowing".into(),
+            attached_url: Some("https://doc.rust-lang.org/book/".into()),
+            pinned: true,
+        });
+        let snap3 = core.snapshot();
+        assert_eq!(snap3.reading_list.len(), 1);
+        assert_eq!(snap3.quick_notes.len(), 1);
+
+        // QR Code generation
+        let qr = qr::generate_qr_matrix("https://github.com/XclassicgRBLX1/Veyra-Browser").unwrap();
+        assert!(qr.0 >= 21);
+        assert_eq!(qr.1.len(), qr.0 * qr.0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

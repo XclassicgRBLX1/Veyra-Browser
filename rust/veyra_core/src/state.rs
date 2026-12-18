@@ -1,8 +1,9 @@
 use crate::liquid_glass::ThemeGlassBundle;
 use crate::model::{
-    AutofillProfile, BookmarkItem, BrowserSettings, BrowserTab, ClosedTabRecord,
-    DevToolsConsoleEntry, DevToolsNetworkEntry, DownloadItem, DownloadStatus, HistoryItem,
-    SavedCredential, SearchEngine, ShortcutItem, SitePermission, StartupBehavior, ThemeMode,
+    AutofillProfile, BookmarkItem, BrowserExtension, BrowserSettings, BrowserTab, ClosedTabRecord,
+    CustomThemePreset, DevToolsConsoleEntry, DevToolsNetworkEntry, DownloadItem, DownloadStatus,
+    HistoryItem, QuickNote, ReadingListItem, SavedCredential, SearchEngine, ShortcutItem,
+    SitePermission, SplitScreenState, StartupBehavior, TabGroup, ThemeMode, Workspace,
 };
 use crate::palette::{extract_adaptive_palette, AdaptivePalette};
 use crate::storage::{PersistedData, RustStorage, VaultPayload};
@@ -15,6 +16,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Debug, Clone, Serialize)]
 pub struct BrowserSnapshot {
     pub settings: BrowserSettings,
+    pub workspaces: Vec<Workspace>,
+    pub active_workspace_id: String,
+    pub tab_groups: Vec<TabGroup>,
+    pub split_screen: SplitScreenState,
+    pub extensions: Vec<BrowserExtension>,
+    pub custom_themes: Vec<CustomThemePreset>,
+    pub reading_list: Vec<ReadingListItem>,
+    pub quick_notes: Vec<QuickNote>,
     pub tabs: Vec<BrowserTab>,
     pub active_tab_id: String,
     pub bookmarks: Vec<BookmarkItem>,
@@ -25,6 +34,7 @@ pub struct BrowserSnapshot {
     pub site_permissions: Vec<SitePermission>,
     pub shortcuts: Vec<ShortcutItem>,
     pub closed_tabs: Vec<ClosedTabRecord>,
+    pub last_session_urls: Vec<String>,
     pub credentials: Vec<SavedCredential>,
     pub autofill_profile: AutofillProfile,
     pub total_ads_blocked: u64,
@@ -44,6 +54,8 @@ pub enum BrowserAction {
         url: Option<String>,
         is_private: bool,
         in_background: bool,
+        group_id: Option<String>,
+        is_app_mode: Option<bool>,
     },
     SwitchTab {
         tab_id: String,
@@ -54,6 +66,16 @@ pub enum BrowserAction {
     DuplicateTab {
         tab_id: String,
     },
+    ReorderTab {
+        from_tab_id: String,
+        to_tab_id: String,
+    },
+    TogglePinTab {
+        tab_id: String,
+    },
+    SleepTab {
+        tab_id: String,
+    },
     CloseAllTabs {
         private_only: bool,
     },
@@ -61,6 +83,115 @@ pub enum BrowserAction {
         id: String,
     },
     ClearClosedTabs,
+    RestoreLastSession,
+
+    // Workspaces
+    SwitchWorkspace {
+        workspace_id: String,
+    },
+    CreateWorkspace {
+        name: String,
+        icon_name: String,
+        color_argb: u32,
+    },
+    DeleteWorkspace {
+        workspace_id: String,
+    },
+
+    // Tab Groups
+    CreateTabGroup {
+        name: String,
+        category: String,
+        color_argb: u32,
+    },
+    AssignTabToGroup {
+        tab_id: String,
+        group_id: Option<String>,
+    },
+    ToggleTabGroupCollapsed {
+        group_id: String,
+    },
+    SetTabGroupColor {
+        group_id: String,
+        color_argb: u32,
+    },
+    DeleteTabGroup {
+        group_id: String,
+    },
+
+    // Split-Screen
+    EnableSplitScreen {
+        secondary_tab_id: Option<String>,
+        secondary_url: Option<String>,
+    },
+    DisableSplitScreen,
+    SwapSplitScreenPanes,
+    SetSplitRatio {
+        ratio: f32,
+    },
+    SetFocusedSplitPane {
+        pane: u8,
+    },
+
+    // Extensions
+    InstallExtension {
+        id: String,
+    },
+    ToggleExtension {
+        id: String,
+    },
+    UninstallExtension {
+        id: String,
+    },
+    AddCustomExtension {
+        name: String,
+        description: String,
+        host_pattern: String,
+        content_js: String,
+        content_css: String,
+    },
+
+    // Theme Studio
+    ApplyCustomThemePreset {
+        id: String,
+    },
+    SaveCustomThemePreset {
+        name: String,
+        primary_argb: u32,
+        secondary_argb: u32,
+        surface_argb: u32,
+        glass_intensity: f32,
+        glass_refraction: f32,
+        corner_radius_dp: f32,
+        is_dark: bool,
+    },
+    DeleteCustomThemePreset {
+        id: String,
+    },
+
+    // Reading List & Quick Notes
+    AddToReadingList {
+        title: String,
+        url: String,
+        excerpt: String,
+    },
+    ToggleReadingListRead {
+        id: u64,
+    },
+    DeleteReadingListItem {
+        id: u64,
+    },
+    UpsertQuickNote {
+        id: Option<u64>,
+        title: String,
+        content: String,
+        attached_url: Option<String>,
+        pinned: bool,
+    },
+    DeleteQuickNote {
+        id: u64,
+    },
+
     Navigate {
         tab_id: Option<String>,
         input: String,
@@ -80,6 +211,7 @@ pub enum BrowserAction {
         is_reader_available: Option<bool>,
         is_reader_active: Option<bool>,
         is_desktop_mode: Option<bool>,
+        is_app_mode: Option<bool>,
         zoom_percent: Option<i32>,
         safe_browsing_threat_url: Option<String>,
         clear_threat: bool,
@@ -108,6 +240,9 @@ pub enum BrowserAction {
     ImportBookmarksHtml {
         html: String,
     },
+    ImportFullBackupJson {
+        json: String,
+    },
     DeleteHistoryItem {
         id: u64,
     },
@@ -129,16 +264,20 @@ pub enum BrowserAction {
         origin: String,
     },
     AddDownload {
+        id_override: Option<u64>,
         file_name: String,
         url: String,
         mime_type: String,
-        system_download_id: i64,
+        local_path: Option<String>,
     },
-    UpdateDownloadBySystemId {
-        system_download_id: i64,
+    UpdateDownloadProgress {
+        id: u64,
         status: DownloadStatus,
         downloaded_bytes: i64,
         total_bytes: i64,
+        speed_bps: i64,
+        eta_seconds: i64,
+        local_path: Option<String>,
         local_uri: Option<String>,
     },
     DeleteDownload {
@@ -197,6 +336,7 @@ pub struct BrowserCore {
     vault: VaultPayload,
     tabs: Vec<BrowserTab>,
     active_tab_id: String,
+    split_screen: SplitScreenState,
     console_logs: VecDeque<DevToolsConsoleEntry>,
     network_logs: VecDeque<DevToolsNetworkEntry>,
     adaptive_palette: AdaptivePalette,
@@ -209,38 +349,36 @@ pub struct BrowserCore {
 impl BrowserCore {
     pub fn init(data_dir: &Path, system_is_dark: bool) -> Self {
         let storage = RustStorage::new(data_dir);
-        let data = storage.load_data();
+        let mut data = storage.load_data();
         let vault = storage.load_vault();
         let mut uid_counter = data.next_id.max(100);
 
+        if !data.session_urls.is_empty() {
+            data.last_session_urls = data.session_urls.clone();
+        }
+        // Mark any downloads that were running on last kill as Paused so user can resume cleanly
+        for dl in &mut data.downloads {
+            if dl.status == DownloadStatus::Running || dl.status == DownloadStatus::Pending {
+                dl.status = DownloadStatus::Paused;
+                dl.speed_bps = 0;
+            }
+        }
+
+        let ws_id = data.active_workspace_id.clone();
         let mut tabs = Vec::new();
         match data.settings.startup_behavior {
             StartupBehavior::RestoreTabs if !data.session_urls.is_empty() => {
                 for url in data.session_urls.iter().take(12) {
                     uid_counter += 1;
-                    tabs.push(BrowserTab {
-                        id: format!("tab_{uid_counter}"),
-                        title: format_display_host(url),
-                        url: url.clone(),
-                        is_private: false,
-                        is_start_page: false,
-                        can_go_back: false,
-                        can_go_forward: false,
-                        is_loading: true,
-                        progress: 10,
-                        zoom_percent: data.settings.default_zoom_percent,
-                        is_desktop_mode: false,
-                        is_reader_mode_available: false,
-                        is_reader_mode_active: false,
-                        blocked_ads_count: 0,
-                        blocked_popups_count: 0,
-                        last_blocked_popup_url: None,
-                        safe_browsing_threat_url: None,
-                        is_translated: false,
-                        translated_language: None,
-                        last_accessed_at: now_ms(),
-                        is_hibernated: false,
-                    });
+                    tabs.push(new_url_tab(
+                        format!("tab_{uid_counter}"),
+                        url.clone(),
+                        ws_id.clone(),
+                        None,
+                        false,
+                        false,
+                        data.settings.default_zoom_percent,
+                    ));
                 }
             }
             StartupBehavior::CustomUrl if !data.settings.custom_homepage_url.trim().is_empty() => {
@@ -250,29 +388,15 @@ impl BrowserCore {
                     data.settings.https_first_enabled,
                 );
                 uid_counter += 1;
-                tabs.push(BrowserTab {
-                    id: format!("tab_{uid_counter}"),
-                    title: format_display_host(&resolved),
-                    url: resolved,
-                    is_private: false,
-                    is_start_page: false,
-                    can_go_back: false,
-                    can_go_forward: false,
-                    is_loading: true,
-                    progress: 10,
-                    zoom_percent: data.settings.default_zoom_percent,
-                    is_desktop_mode: false,
-                    is_reader_mode_available: false,
-                    is_reader_mode_active: false,
-                    blocked_ads_count: 0,
-                    blocked_popups_count: 0,
-                    last_blocked_popup_url: None,
-                    safe_browsing_threat_url: None,
-                    is_translated: false,
-                    translated_language: None,
-                    last_accessed_at: now_ms(),
-                    is_hibernated: false,
-                });
+                tabs.push(new_url_tab(
+                    format!("tab_{uid_counter}"),
+                    resolved,
+                    ws_id.clone(),
+                    None,
+                    false,
+                    false,
+                    data.settings.default_zoom_percent,
+                ));
             }
             _ => {}
         }
@@ -281,6 +405,7 @@ impl BrowserCore {
             uid_counter += 1;
             tabs.push(new_start_tab(
                 format!("tab_{uid_counter}"),
+                ws_id,
                 false,
                 data.settings.default_zoom_percent,
             ));
@@ -296,6 +421,7 @@ impl BrowserCore {
             vault,
             tabs,
             active_tab_id,
+            split_screen: SplitScreenState::default(),
             console_logs: VecDeque::with_capacity(160),
             network_logs: VecDeque::with_capacity(200),
             adaptive_palette,
@@ -337,6 +463,11 @@ impl BrowserCore {
 
         let effective_palette = if active_is_private {
             AdaptivePalette::from_manual(0xFFB3_7CFF, 0xFF6B_5BFF, is_dark)
+        } else if let (Some(cp), Some(cs)) = (
+            self.data.settings.custom_primary_argb,
+            self.data.settings.custom_secondary_argb,
+        ) {
+            AdaptivePalette::from_manual(cp, cs, is_dark)
         } else if self.data.settings.auto_match_background_buttons {
             self.adaptive_palette
         } else {
@@ -357,6 +488,14 @@ impl BrowserCore {
 
         BrowserSnapshot {
             settings: self.data.settings.clone(),
+            workspaces: self.data.workspaces.clone(),
+            active_workspace_id: self.data.active_workspace_id.clone(),
+            tab_groups: self.data.tab_groups.clone(),
+            split_screen: self.split_screen.clone(),
+            extensions: self.data.extensions.clone(),
+            custom_themes: self.data.custom_themes.clone(),
+            reading_list: self.data.reading_list.clone(),
+            quick_notes: self.data.quick_notes.clone(),
             tabs: self.tabs.clone(),
             active_tab_id: self.active_tab_id.clone(),
             bookmarks: self.data.bookmarks.clone(),
@@ -367,6 +506,7 @@ impl BrowserCore {
             site_permissions: self.data.site_permissions.clone(),
             shortcuts: self.data.shortcuts.clone(),
             closed_tabs: self.data.closed_tabs.clone(),
+            last_session_urls: self.data.last_session_urls.clone(),
             credentials: self.vault.credentials.clone(),
             autofill_profile: self.vault.autofill_profile.clone(),
             total_ads_blocked: self.data.total_ads_blocked,
@@ -389,40 +529,36 @@ impl BrowserCore {
                 url,
                 is_private,
                 in_background,
+                group_id,
+                is_app_mode,
             } => {
                 self.uid_counter += 1;
                 let id = format!("tab_{}", self.uid_counter);
+                let ws_id = self.data.active_workspace_id.clone();
                 let tab = if let Some(raw) = url.filter(|u| !u.trim().is_empty()) {
                     let resolved = resolve_input_to_url(
                         &raw,
                         &self.data.settings.active_search_engine().search_url_template,
                         self.data.settings.https_first_enabled,
                     );
-                    BrowserTab {
-                        id: id.clone(),
-                        title: format_display_host(&resolved),
-                        url: resolved,
+                    new_url_tab(
+                        id.clone(),
+                        resolved,
+                        ws_id,
+                        group_id,
                         is_private,
-                        is_start_page: false,
-                        can_go_back: false,
-                        can_go_forward: false,
-                        is_loading: true,
-                        progress: 10,
-                        zoom_percent: self.data.settings.default_zoom_percent,
-                        is_desktop_mode: false,
-                        is_reader_mode_available: false,
-                        is_reader_mode_active: false,
-                        blocked_ads_count: 0,
-                        blocked_popups_count: 0,
-                        last_blocked_popup_url: None,
-                        safe_browsing_threat_url: None,
-                        is_translated: false,
-                        translated_language: None,
-                        last_accessed_at: now_ms(),
-                        is_hibernated: false,
-                    }
+                        is_app_mode.unwrap_or(false),
+                        self.data.settings.default_zoom_percent,
+                    )
                 } else {
-                    new_start_tab(id.clone(), is_private, self.data.settings.default_zoom_percent)
+                    let mut t = new_start_tab(
+                        id.clone(),
+                        ws_id,
+                        is_private,
+                        self.data.settings.default_zoom_percent,
+                    );
+                    t.group_id = group_id;
+                    t
                 };
                 self.tabs.push(tab);
                 if !in_background {
@@ -433,8 +569,21 @@ impl BrowserCore {
                 persist_state = true;
             }
             BrowserAction::SwitchTab { tab_id } => {
-                if self.tabs.iter().any(|t| t.id == tab_id) {
-                    self.active_tab_id = tab_id.clone();
+                if let Some(ws) = self
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == tab_id)
+                    .map(|t| t.workspace_id.clone())
+                {
+                    self.data.active_workspace_id = ws;
+                    if self.split_screen.enabled
+                        && self.split_screen.focused_pane == 1
+                        && tab_id != self.active_tab_id
+                    {
+                        self.split_screen.secondary_tab_id = Some(tab_id.clone());
+                    } else {
+                        self.active_tab_id = tab_id.clone();
+                    }
                     if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
                         t.last_accessed_at = now_ms();
                         t.is_hibernated = false;
@@ -446,6 +595,11 @@ impl BrowserCore {
                 if let Some(pos) = self.tabs.iter().position(|t| t.id == tab_id) {
                     let removed = self.tabs.remove(pos);
                     self.tabs_to_destroy.push(removed.id.clone());
+                    if self.split_screen.secondary_tab_id.as_deref() == Some(&tab_id) {
+                        self.split_screen.enabled = false;
+                        self.split_screen.secondary_tab_id = None;
+                        self.split_screen.focused_pane = 0;
+                    }
                     if !removed.is_private && !removed.is_start_page && !removed.url.is_empty() {
                         self.data.closed_tabs.insert(
                             0,
@@ -459,17 +613,26 @@ impl BrowserCore {
                         );
                         self.data.closed_tabs.truncate(25);
                     }
-                    if self.tabs.is_empty() {
+                    let ws_id = self.data.active_workspace_id.clone();
+                    if self.tabs.iter().none(|t| t.workspace_id == ws_id) {
                         self.uid_counter += 1;
                         let fresh = new_start_tab(
                             format!("tab_{}", self.uid_counter),
+                            ws_id,
                             false,
                             self.data.settings.default_zoom_percent,
                         );
                         self.active_tab_id = fresh.id.clone();
                         self.tabs.push(fresh);
                     } else if self.active_tab_id == tab_id {
-                        self.active_tab_id = self.tabs.last().unwrap().id.clone();
+                        self.active_tab_id = self
+                            .tabs
+                            .iter()
+                            .rev()
+                            .find(|t| t.workspace_id == ws_id)
+                            .unwrap_or(self.tabs.last().unwrap())
+                            .id
+                            .clone();
                     }
                     self.sync_session_urls();
                     persist_state = true;
@@ -492,6 +655,42 @@ impl BrowserCore {
                     persist_state = true;
                 }
             }
+            BrowserAction::ReorderTab {
+                from_tab_id,
+                to_tab_id,
+            } => {
+                if from_tab_id != to_tab_id {
+                    if let (Some(from_idx), Some(to_idx)) = (
+                        self.tabs.iter().position(|t| t.id == from_tab_id),
+                        self.tabs.iter().position(|t| t.id == to_tab_id),
+                    ) {
+                        let target_group = self.tabs[to_idx].group_id.clone();
+                        let mut item = self.tabs.remove(from_idx);
+                        item.group_id = target_group;
+                        let insert_at = to_idx.min(self.tabs.len());
+                        self.tabs.insert(insert_at, item);
+                    }
+                }
+            }
+            BrowserAction::TogglePinTab { tab_id } => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    t.is_pinned = !t.is_pinned;
+                }
+            }
+            BrowserAction::SleepTab { tab_id } => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    if !t.is_start_page && !t.is_hibernated {
+                        t.is_hibernated = true;
+                        self.tabs_to_destroy.push(tab_id.clone());
+                        if self.active_tab_id == tab_id {
+                            if let Some(other) = self.tabs.iter().find(|o| o.id != tab_id) {
+                                self.active_tab_id = other.id.clone();
+                            }
+                        }
+                        self.toast = Some("Tab suspended to save RAM".into());
+                    }
+                }
+            }
             BrowserAction::CloseAllTabs { private_only } => {
                 let mut kept = Vec::new();
                 for t in self.tabs.drain(..) {
@@ -502,10 +701,13 @@ impl BrowserCore {
                     }
                 }
                 self.tabs = kept;
+                self.split_screen = SplitScreenState::default();
+                let ws_id = self.data.active_workspace_id.clone();
                 if self.tabs.is_empty() {
                     self.uid_counter += 1;
                     let fresh = new_start_tab(
                         format!("tab_{}", self.uid_counter),
+                        ws_id,
                         false,
                         self.data.settings.default_zoom_percent,
                     );
@@ -524,6 +726,8 @@ impl BrowserCore {
                         url: Some(rec.url),
                         is_private: false,
                         in_background: false,
+                        group_id: None,
+                        is_app_mode: Some(false),
                     });
                     return;
                 }
@@ -532,8 +736,385 @@ impl BrowserCore {
                 self.data.closed_tabs.clear();
                 persist_state = true;
             }
+            BrowserAction::RestoreLastSession => {
+                let urls = self.data.last_session_urls.clone();
+                if urls.is_empty() {
+                    self.toast = Some("No previous session tabs found".into());
+                } else {
+                    let ws_id = self.data.active_workspace_id.clone();
+                    let mut first_new = None;
+                    for url in urls.into_iter().take(12) {
+                        self.uid_counter += 1;
+                        let id = format!("tab_{}", self.uid_counter);
+                        if first_new.is_none() {
+                            first_new = Some(id.clone());
+                        }
+                        self.tabs.push(new_url_tab(
+                            id,
+                            url,
+                            ws_id.clone(),
+                            None,
+                            false,
+                            false,
+                            self.data.settings.default_zoom_percent,
+                        ));
+                    }
+                    if let Some(id) = first_new {
+                        self.active_tab_id = id;
+                    }
+                    self.toast = Some("Previous session restored".into());
+                    self.sync_session_urls();
+                    persist_state = true;
+                }
+            }
+
+            // --- Workspaces ---
+            BrowserAction::SwitchWorkspace { workspace_id } => {
+                if self.data.workspaces.iter().any(|w| w.id == workspace_id) {
+                    self.data.active_workspace_id = workspace_id.clone();
+                    if let Some(existing_tab) = self
+                        .tabs
+                        .iter()
+                        .rev()
+                        .find(|t| t.workspace_id == workspace_id)
+                        .map(|t| t.id.clone())
+                    {
+                        self.active_tab_id = existing_tab;
+                    } else {
+                        self.uid_counter += 1;
+                        let fresh = new_start_tab(
+                            format!("tab_{}", self.uid_counter),
+                            workspace_id,
+                            false,
+                            self.data.settings.default_zoom_percent,
+                        );
+                        self.active_tab_id = fresh.id.clone();
+                        self.tabs.push(fresh);
+                    }
+                    self.split_screen = SplitScreenState::default();
+                    persist_state = true;
+                }
+            }
+            BrowserAction::CreateWorkspace {
+                name,
+                icon_name,
+                color_argb,
+            } => {
+                if !name.trim().is_empty() {
+                    self.uid_counter += 1;
+                    let id = format!("ws_{}", self.uid_counter);
+                    self.data.workspaces.push(Workspace {
+                        id: id.clone(),
+                        name: name.trim().to_string(),
+                        icon_name,
+                        color_argb,
+                    });
+                    self.dispatch(BrowserAction::SwitchWorkspace { workspace_id: id });
+                    return;
+                }
+            }
+            BrowserAction::DeleteWorkspace { workspace_id } => {
+                if self.data.workspaces.len() > 1 {
+                    self.data.workspaces.retain(|w| w.id != workspace_id);
+                    let fallback = self.data.workspaces[0].id.clone();
+                    for t in &mut self.tabs {
+                        if t.workspace_id == workspace_id {
+                            t.workspace_id = fallback.clone();
+                        }
+                    }
+                    if self.data.active_workspace_id == workspace_id {
+                        self.data.active_workspace_id = fallback;
+                    }
+                    persist_state = true;
+                }
+            }
+
+            // --- Tab Groups ---
+            BrowserAction::CreateTabGroup {
+                name,
+                category,
+                color_argb,
+            } => {
+                if !name.trim().is_empty() {
+                    self.uid_counter += 1;
+                    self.data.tab_groups.push(TabGroup {
+                        id: format!("grp_{}", self.uid_counter),
+                        name: name.trim().to_string(),
+                        category,
+                        color_argb,
+                        collapsed: false,
+                        workspace_id: self.data.active_workspace_id.clone(),
+                    });
+                    persist_state = true;
+                }
+            }
+            BrowserAction::AssignTabToGroup { tab_id, group_id } => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    t.group_id = group_id;
+                }
+            }
+            BrowserAction::ToggleTabGroupCollapsed { group_id } => {
+                if let Some(g) = self.data.tab_groups.iter_mut().find(|g| g.id == group_id) {
+                    g.collapsed = !g.collapsed;
+                    persist_state = true;
+                }
+            }
+            BrowserAction::SetTabGroupColor {
+                group_id,
+                color_argb,
+            } => {
+                if let Some(g) = self.data.tab_groups.iter_mut().find(|g| g.id == group_id) {
+                    g.color_argb = color_argb;
+                    persist_state = true;
+                }
+            }
+            BrowserAction::DeleteTabGroup { group_id } => {
+                self.data.tab_groups.retain(|g| g.id != group_id);
+                for t in &mut self.tabs {
+                    if t.group_id.as_deref() == Some(&group_id) {
+                        t.group_id = None;
+                    }
+                }
+                persist_state = true;
+            }
+
+            // --- Split-Screen ---
+            BrowserAction::EnableSplitScreen {
+                secondary_tab_id,
+                secondary_url,
+            } => {
+                let sec_id = if let Some(tid) = secondary_tab_id.filter(|id| *id != self.active_tab_id && self.tabs.iter().any(|t| t.id == *id)) {
+                    tid
+                } else if let Some(other) = self.tabs.iter().find(|t| t.id != self.active_tab_id && secondary_url.is_none()).map(|t| t.id.clone()) {
+                    other
+                } else {
+                    self.uid_counter += 1;
+                    let id = format!("tab_{}", self.uid_counter);
+                    let ws_id = self.data.active_workspace_id.clone();
+                    let tab = if let Some(raw) = secondary_url.filter(|u| !u.trim().is_empty()) {
+                        let resolved = resolve_input_to_url(
+                            &raw,
+                            &self.data.settings.active_search_engine().search_url_template,
+                            self.data.settings.https_first_enabled,
+                        );
+                        new_url_tab(id.clone(), resolved, ws_id, None, false, false, self.data.settings.default_zoom_percent)
+                    } else {
+                        new_start_tab(id.clone(), ws_id, false, self.data.settings.default_zoom_percent)
+                    };
+                    self.tabs.push(tab);
+                    id
+                };
+                self.split_screen = SplitScreenState {
+                    enabled: true,
+                    secondary_tab_id: Some(sec_id),
+                    split_ratio: 0.5,
+                    focused_pane: 0,
+                };
+            }
+            BrowserAction::DisableSplitScreen => {
+                self.split_screen.enabled = false;
+                self.split_screen.secondary_tab_id = None;
+                self.split_screen.focused_pane = 0;
+            }
+            BrowserAction::SwapSplitScreenPanes => {
+                if self.split_screen.enabled {
+                    if let Some(sec) = self.split_screen.secondary_tab_id.take() {
+                        let prev_primary = std::mem::replace(&mut self.active_tab_id, sec);
+                        self.split_screen.secondary_tab_id = Some(prev_primary);
+                    }
+                }
+            }
+            BrowserAction::SetSplitRatio { ratio } => {
+                self.split_screen.split_ratio = ratio.clamp(0.25, 0.75);
+            }
+            BrowserAction::SetFocusedSplitPane { pane } => {
+                self.split_screen.focused_pane = if pane == 1 { 1 } else { 0 };
+            }
+
+            // --- Extensions ---
+            BrowserAction::InstallExtension { id } => {
+                if let Some(ext) = self.data.extensions.iter_mut().find(|e| e.id == id) {
+                    ext.installed = true;
+                    ext.enabled = true;
+                    self.toast = Some(format!("{} installed & enabled", ext.name));
+                    persist_state = true;
+                }
+            }
+            BrowserAction::ToggleExtension { id } => {
+                if let Some(ext) = self.data.extensions.iter_mut().find(|e| e.id == id) {
+                    ext.enabled = !ext.enabled;
+                    persist_state = true;
+                }
+            }
+            BrowserAction::UninstallExtension { id } => {
+                if let Some(ext) = self.data.extensions.iter_mut().find(|e| e.id == id) {
+                    ext.installed = false;
+                    ext.enabled = false;
+                    self.toast = Some(format!("{} removed", ext.name));
+                    persist_state = true;
+                }
+            }
+            BrowserAction::AddCustomExtension {
+                name,
+                description,
+                host_pattern,
+                content_js,
+                content_css,
+            } => {
+                if !name.trim().is_empty() {
+                    self.uid_counter += 1;
+                    self.data.extensions.push(BrowserExtension {
+                        id: format!("ext_custom_{}", self.uid_counter),
+                        name: name.trim().to_string(),
+                        author: "Custom User Script".into(),
+                        description: if description.trim().is_empty() { "Custom userscript / CSS extension".into() } else { description },
+                        version: "1.0.0".into(),
+                        rating: 5.0,
+                        category: "Custom".into(),
+                        installed: true,
+                        enabled: true,
+                        host_pattern: if host_pattern.trim().is_empty() { "*".into() } else { host_pattern },
+                        content_js,
+                        content_css,
+                    });
+                    self.toast = Some("Custom extension installed".into());
+                    persist_state = true;
+                }
+            }
+
+            // --- Theme Studio ---
+            BrowserAction::ApplyCustomThemePreset { id } => {
+                if let Some(preset) = self.data.custom_themes.iter().find(|p| p.id == id).cloned() {
+                    self.data.settings.custom_theme_id = Some(preset.id);
+                    self.data.settings.custom_primary_argb = Some(preset.primary_argb);
+                    self.data.settings.custom_secondary_argb = Some(preset.secondary_argb);
+                    self.data.settings.custom_surface_argb = Some(preset.surface_argb);
+                    self.data.settings.glass_intensity = preset.glass_intensity;
+                    self.data.settings.glass_refraction_strength = preset.glass_refraction;
+                    self.data.settings.custom_corner_radius_dp = preset.corner_radius_dp;
+                    self.data.settings.theme_mode = if preset.is_dark { ThemeMode::Dark } else { ThemeMode::Light };
+                    self.toast = Some(format!("Theme \"{}\" applied", preset.name));
+                    persist_state = true;
+                }
+            }
+            BrowserAction::SaveCustomThemePreset {
+                name,
+                primary_argb,
+                secondary_argb,
+                surface_argb,
+                glass_intensity,
+                glass_refraction,
+                corner_radius_dp,
+                is_dark,
+            } => {
+                self.uid_counter += 1;
+                let id = format!("theme_{}", self.uid_counter);
+                let preset = CustomThemePreset {
+                    id: id.clone(),
+                    name: if name.trim().is_empty() { format!("Custom Theme {}", self.uid_counter) } else { name.trim().to_string() },
+                    primary_argb,
+                    secondary_argb,
+                    surface_argb,
+                    glass_intensity,
+                    glass_refraction,
+                    corner_radius_dp,
+                    is_dark,
+                };
+                self.data.custom_themes.insert(0, preset);
+                self.data.settings.custom_theme_id = Some(id);
+                self.data.settings.custom_primary_argb = Some(primary_argb);
+                self.data.settings.custom_secondary_argb = Some(secondary_argb);
+                self.data.settings.custom_surface_argb = Some(surface_argb);
+                self.data.settings.glass_intensity = glass_intensity;
+                self.data.settings.glass_refraction_strength = glass_refraction;
+                self.data.settings.custom_corner_radius_dp = corner_radius_dp;
+                self.data.settings.theme_mode = if is_dark { ThemeMode::Dark } else { ThemeMode::Light };
+                self.toast = Some("Custom theme saved & applied".into());
+                persist_state = true;
+            }
+            BrowserAction::DeleteCustomThemePreset { id } => {
+                self.data.custom_themes.retain(|p| p.id != id);
+                if self.data.settings.custom_theme_id.as_deref() == Some(&id) {
+                    self.data.settings.custom_theme_id = None;
+                    self.data.settings.custom_primary_argb = None;
+                    self.data.settings.custom_secondary_argb = None;
+                    self.data.settings.custom_surface_argb = None;
+                }
+                persist_state = true;
+            }
+
+            // --- Reading List & Quick Notes ---
+            BrowserAction::AddToReadingList {
+                title,
+                url,
+                excerpt,
+            } => {
+                if !url.trim().is_empty() && !self.data.reading_list.iter().any(|r| r.url == url) {
+                    self.data.next_id += 1;
+                    self.data.reading_list.insert(
+                        0,
+                        ReadingListItem {
+                            id: self.data.next_id,
+                            title: if title.trim().is_empty() { format_display_host(&url) } else { title },
+                            url,
+                            excerpt,
+                            is_read: false,
+                            added_at: now_ms(),
+                        },
+                    );
+                    self.toast = Some("Saved to Reading List".into());
+                    persist_state = true;
+                }
+            }
+            BrowserAction::ToggleReadingListRead { id } => {
+                if let Some(item) = self.data.reading_list.iter_mut().find(|r| r.id == id) {
+                    item.is_read = !item.is_read;
+                    persist_state = true;
+                }
+            }
+            BrowserAction::DeleteReadingListItem { id } => {
+                self.data.reading_list.retain(|r| r.id != id);
+                persist_state = true;
+            }
+            BrowserAction::UpsertQuickNote {
+                id,
+                title,
+                content,
+                attached_url,
+                pinned,
+            } => {
+                if let Some(existing_id) = id {
+                    if let Some(note) = self.data.quick_notes.iter_mut().find(|n| n.id == existing_id) {
+                        note.title = title;
+                        note.content = content;
+                        note.attached_url = attached_url;
+                        note.pinned = pinned;
+                        note.updated_at = now_ms();
+                    }
+                } else if !title.trim().is_empty() || !content.trim().is_empty() {
+                    self.data.next_id += 1;
+                    self.data.quick_notes.insert(
+                        0,
+                        QuickNote {
+                            id: self.data.next_id,
+                            title: if title.trim().is_empty() { "Untitled Note".into() } else { title },
+                            content,
+                            attached_url,
+                            pinned,
+                            updated_at: now_ms(),
+                        },
+                    );
+                }
+                self.data.quick_notes.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.updated_at.cmp(&a.updated_at)));
+                persist_state = true;
+            }
+            BrowserAction::DeleteQuickNote { id } => {
+                self.data.quick_notes.retain(|n| n.id != id);
+                persist_state = true;
+            }
+
             BrowserAction::Navigate { tab_id, input } => {
-                let target_id = tab_id.unwrap_or_else(|| self.active_tab_id.clone());
+                let target_id = tab_id.unwrap_or_else(|| self.focused_tab_id());
                 let resolved = resolve_input_to_url(
                     &input,
                     &self.data.settings.active_search_engine().search_url_template,
@@ -569,9 +1150,10 @@ impl BrowserCore {
                 persist_state = true;
             }
             BrowserAction::GoHome { tab_id } => {
-                let target_id = tab_id.unwrap_or_else(|| self.active_tab_id.clone());
+                let target_id = tab_id.unwrap_or_else(|| self.focused_tab_id());
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == target_id) {
                     tab.is_start_page = true;
+                    tab.is_app_mode = false;
                     tab.title = if tab.is_private { "Private Tab".into() } else { "New Tab".into() };
                     tab.url.clear();
                     tab.is_loading = false;
@@ -594,6 +1176,7 @@ impl BrowserCore {
                 is_reader_available,
                 is_reader_active,
                 is_desktop_mode,
+                is_app_mode,
                 zoom_percent,
                 safe_browsing_threat_url,
                 clear_threat,
@@ -603,39 +1186,18 @@ impl BrowserCore {
                 translated_language,
             } => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
-                    if let Some(u) = url {
-                        tab.url = u;
-                    }
-                    if let Some(ti) = title {
-                        tab.title = ti;
-                    }
-                    if let Some(sp) = is_start_page {
-                        tab.is_start_page = sp;
-                    }
-                    if let Some(b) = can_go_back {
-                        tab.can_go_back = b;
-                    }
-                    if let Some(f) = can_go_forward {
-                        tab.can_go_forward = f;
-                    }
-                    if let Some(l) = is_loading {
-                        tab.is_loading = l;
-                    }
-                    if let Some(p) = progress {
-                        tab.progress = p;
-                    }
-                    if let Some(ra) = is_reader_available {
-                        tab.is_reader_mode_available = ra;
-                    }
-                    if let Some(ract) = is_reader_active {
-                        tab.is_reader_mode_active = ract;
-                    }
-                    if let Some(dm) = is_desktop_mode {
-                        tab.is_desktop_mode = dm;
-                    }
-                    if let Some(zp) = zoom_percent {
-                        tab.zoom_percent = zp.clamp(50, 200);
-                    }
+                    if let Some(u) = url { tab.url = u; }
+                    if let Some(ti) = title { tab.title = ti; }
+                    if let Some(sp) = is_start_page { tab.is_start_page = sp; }
+                    if let Some(b) = can_go_back { tab.can_go_back = b; }
+                    if let Some(f) = can_go_forward { tab.can_go_forward = f; }
+                    if let Some(l) = is_loading { tab.is_loading = l; }
+                    if let Some(p) = progress { tab.progress = p; }
+                    if let Some(ra) = is_reader_available { tab.is_reader_mode_available = ra; }
+                    if let Some(ract) = is_reader_active { tab.is_reader_mode_active = ract; }
+                    if let Some(dm) = is_desktop_mode { tab.is_desktop_mode = dm; }
+                    if let Some(am) = is_app_mode { tab.is_app_mode = am; }
+                    if let Some(zp) = zoom_percent { tab.zoom_percent = zp.clamp(50, 200); }
                     if clear_threat {
                         tab.safe_browsing_threat_url = None;
                     } else if let Some(th) = safe_browsing_threat_url {
@@ -647,21 +1209,15 @@ impl BrowserCore {
                         tab.blocked_popups_count += 1;
                         tab.last_blocked_popup_url = Some(pu);
                     }
-                    if let Some(tr) = is_translated {
-                        tab.is_translated = tr;
-                    }
-                    if translated_language.is_some() {
-                        tab.translated_language = translated_language;
-                    }
+                    if let Some(tr) = is_translated { tab.is_translated = tr; }
+                    if translated_language.is_some() { tab.translated_language = translated_language; }
                 }
             }
             BrowserAction::RecordVisit { title, url } => {
                 if url.starts_with("http") {
                     let now = now_ms();
                     if let Some(existing) = self.data.history.iter_mut().find(|h| h.url == url) {
-                        if !title.trim().is_empty() {
-                            existing.title = title;
-                        }
+                        if !title.trim().is_empty() { existing.title = title; }
                         existing.visit_count += 1;
                         existing.last_visited_at = now;
                     } else {
@@ -670,11 +1226,7 @@ impl BrowserCore {
                             0,
                             HistoryItem {
                                 id: self.data.next_id,
-                                title: if title.trim().is_empty() {
-                                    format_display_host(&url)
-                                } else {
-                                    title
-                                },
+                                title: if title.trim().is_empty() { format_display_host(&url) } else { title },
                                 url,
                                 visit_count: 1,
                                 last_visited_at: now,
@@ -698,7 +1250,8 @@ impl BrowserCore {
                 persist_state = true;
             }
             BrowserAction::ToggleBookmarkActive => {
-                if let Some(tab) = self.tabs.iter().find(|t| t.id == self.active_tab_id) {
+                let fid = self.focused_tab_id();
+                if let Some(tab) = self.tabs.iter().find(|t| t.id == fid) {
                     if !tab.is_start_page && !tab.url.is_empty() {
                         if let Some(pos) = self.data.bookmarks.iter().position(|b| b.url == tab.url) {
                             self.data.bookmarks.remove(pos);
@@ -750,6 +1303,33 @@ impl BrowserCore {
                 self.toast = Some(format!("Imported {count} bookmarks"));
                 persist_state = true;
             }
+            BrowserAction::ImportFullBackupJson { json } => {
+                if let Ok(imported) = serde_json::from_str::<PersistedData>(&json) {
+                    self.data.settings = imported.settings;
+                    for bm in imported.bookmarks {
+                        if !self.data.bookmarks.iter().any(|b| b.url == bm.url) {
+                            self.data.bookmarks.push(bm);
+                        }
+                    }
+                    for note in imported.quick_notes {
+                        self.data.quick_notes.push(note);
+                    }
+                    for rl in imported.reading_list {
+                        if !self.data.reading_list.iter().any(|r| r.url == rl.url) {
+                            self.data.reading_list.push(rl);
+                        }
+                    }
+                    for th in imported.custom_themes {
+                        if !self.data.custom_themes.iter().any(|t| t.id == th.id) {
+                            self.data.custom_themes.push(th);
+                        }
+                    }
+                    self.toast = Some("Full backup imported".into());
+                    persist_state = true;
+                } else {
+                    self.toast = Some("Invalid VEYRA backup JSON".into());
+                }
+            }
             BrowserAction::DeleteHistoryItem { id } => {
                 self.data.history.retain(|h| h.id != id);
                 persist_state = true;
@@ -783,12 +1363,7 @@ impl BrowserCore {
             BrowserAction::UpsertSitePermission { mut permission } => {
                 permission.origin = permission.origin.to_ascii_lowercase();
                 permission.updated_at = now_ms();
-                if let Some(existing) = self
-                    .data
-                    .site_permissions
-                    .iter_mut()
-                    .find(|p| p.origin == permission.origin)
-                {
+                if let Some(existing) = self.data.site_permissions.iter_mut().find(|p| p.origin == permission.origin) {
                     *existing = permission;
                 } else {
                     self.data.site_permissions.insert(0, permission);
@@ -801,51 +1376,66 @@ impl BrowserCore {
                 persist_state = true;
             }
             BrowserAction::AddDownload {
+                id_override,
                 file_name,
                 url,
                 mime_type,
-                system_download_id,
+                local_path,
             } => {
-                self.data.next_id += 1;
+                let id = id_override.unwrap_or_else(|| {
+                    self.data.next_id += 1;
+                    self.data.next_id
+                });
+                let category = classify_download_category(&file_name, &mime_type);
                 self.data.downloads.insert(
                     0,
                     DownloadItem {
-                        id: self.data.next_id,
+                        id,
                         file_name,
                         url,
                         mime_type,
+                        category,
                         total_bytes: 0,
                         downloaded_bytes: 0,
+                        speed_bps: 0,
+                        eta_seconds: -1,
+                        speed_history: Vec::new(),
                         status: DownloadStatus::Running,
+                        local_path,
                         local_uri: None,
-                        system_download_id,
                         created_at: now_ms(),
                     },
                 );
                 persist_state = true;
             }
-            BrowserAction::UpdateDownloadBySystemId {
-                system_download_id,
+            BrowserAction::UpdateDownloadProgress {
+                id,
                 status,
                 downloaded_bytes,
                 total_bytes,
+                speed_bps,
+                eta_seconds,
+                local_path,
                 local_uri,
             } => {
-                if let Some(dl) = self
-                    .data
-                    .downloads
-                    .iter_mut()
-                    .find(|d| d.system_download_id == system_download_id)
-                {
+                if let Some(dl) = self.data.downloads.iter_mut().find(|d| d.id == id) {
                     dl.status = status;
                     dl.downloaded_bytes = downloaded_bytes;
-                    if total_bytes > 0 {
-                        dl.total_bytes = total_bytes;
+                    if total_bytes > 0 { dl.total_bytes = total_bytes; }
+                    dl.speed_bps = speed_bps;
+                    dl.eta_seconds = eta_seconds;
+                    if speed_bps > 0 {
+                        dl.speed_history.push(speed_bps);
+                        if dl.speed_history.len() > 24 {
+                            dl.speed_history.remove(0);
+                        }
                     }
-                    if local_uri.is_some() {
-                        dl.local_uri = local_uri;
+                    if local_path.is_some() { dl.local_path = local_path; }
+                    if local_uri.is_some() { dl.local_uri = local_uri; }
+                    if status == DownloadStatus::Completed || status == DownloadStatus::Paused || status == DownloadStatus::Failed || status == DownloadStatus::Cancelled {
+                        dl.speed_bps = 0;
+                        persist_state = true;
                     }
-                    persist_state = true;
                 }
             }
             BrowserAction::DeleteDownload { id } => {
@@ -856,19 +1446,10 @@ impl BrowserCore {
                 self.data.downloads.clear();
                 persist_state = true;
             }
-            BrowserAction::SaveCredential {
-                origin,
-                username,
-                password,
-            } => {
+            BrowserAction::SaveCredential { origin, username, password } => {
                 let norm = extract_host(&origin).trim_start_matches("www.").to_string();
                 if !norm.is_empty() && !username.trim().is_empty() && !password.is_empty() {
-                    if let Some(existing) = self
-                        .vault
-                        .credentials
-                        .iter_mut()
-                        .find(|c| c.origin == norm && c.username == username)
-                    {
+                    if let Some(existing) = self.vault.credentials.iter_mut().find(|c| c.origin == norm && c.username == username) {
                         existing.password = password;
                         existing.updated_at = now_ms();
                     } else {
@@ -935,12 +1516,7 @@ impl BrowserCore {
                 let arr = extract_adaptive_palette(&pixels);
                 self.adaptive_palette = AdaptivePalette::from_array(arr);
             }
-            BrowserAction::LogConsole {
-                level,
-                message,
-                source,
-                line,
-            } => {
+            BrowserAction::LogConsole { level, message, source, line } => {
                 self.data.next_id += 1;
                 self.console_logs.push_front(DevToolsConsoleEntry {
                     id: self.data.next_id,
@@ -950,16 +1526,9 @@ impl BrowserCore {
                     line,
                     timestamp: now_ms(),
                 });
-                while self.console_logs.len() > 160 {
-                    self.console_logs.pop_back();
-                }
+                while self.console_logs.len() > 160 { self.console_logs.pop_back(); }
             }
-            BrowserAction::LogNetwork {
-                url,
-                method,
-                resource_type,
-                blocked,
-            } => {
+            BrowserAction::LogNetwork { url, method, resource_type, blocked } => {
                 self.data.next_id += 1;
                 self.network_logs.push_front(DevToolsNetworkEntry {
                     id: self.data.next_id,
@@ -969,9 +1538,7 @@ impl BrowserCore {
                     blocked,
                     timestamp: now_ms(),
                 });
-                while self.network_logs.len() > 200 {
-                    self.network_logs.pop_back();
-                }
+                while self.network_logs.len() > 200 { self.network_logs.pop_back(); }
             }
             BrowserAction::ClearConsole => self.console_logs.clear(),
             BrowserAction::ClearNetwork => self.network_logs.clear(),
@@ -999,43 +1566,41 @@ impl BrowserCore {
         }
     }
 
+    fn focused_tab_id(&self) -> String {
+        if self.split_screen.enabled && self.split_screen.focused_pane == 1 {
+            if let Some(ref sec) = self.split_screen.secondary_tab_id {
+                return sec.clone();
+            }
+        }
+        self.active_tab_id.clone()
+    }
+
+    pub fn build_extension_script_for_url(&self, page_url: &str) -> String {
+        crate::extensions::build_injection_script(&self.data.extensions, page_url)
+    }
+
     pub fn search_history(&self, query: &str, limit: usize) -> Vec<HistoryItem> {
         let q = query.trim().to_ascii_lowercase();
-        if q.len() < 2 {
-            return Vec::new();
-        }
+        if q.len() < 2 { return Vec::new(); }
         let mut matches: Vec<HistoryItem> = self
             .data
             .history
             .iter()
-            .filter(|h| {
-                h.title.to_ascii_lowercase().contains(&q)
-                    || h.url.to_ascii_lowercase().contains(&q)
-            })
+            .filter(|h| h.title.to_ascii_lowercase().contains(&q) || h.url.to_ascii_lowercase().contains(&q))
             .cloned()
             .collect();
-        matches.sort_by(|a, b| {
-            b.visit_count
-                .cmp(&a.visit_count)
-                .then(b.last_visited_at.cmp(&a.last_visited_at))
-        });
+        matches.sort_by(|a, b| b.visit_count.cmp(&a.visit_count).then(b.last_visited_at.cmp(&a.last_visited_at)));
         matches.truncate(limit);
         matches
     }
 
     pub fn find_credentials_for_origin(&self, url_or_host: &str) -> Vec<SavedCredential> {
         let host = extract_host(url_or_host).trim_start_matches("www.").to_string();
-        if host.is_empty() {
-            return Vec::new();
-        }
+        if host.is_empty() { return Vec::new(); }
         self.vault
             .credentials
             .iter()
-            .filter(|c| {
-                c.origin == host
-                    || host.ends_with(&format!(".{}", c.origin))
-                    || c.origin.ends_with(&format!(".{host}"))
-            })
+            .filter(|c| c.origin == host || host.ends_with(&format!(".{}", c.origin)) || c.origin.ends_with(&format!(".{host}")))
             .cloned()
             .collect()
     }
@@ -1056,27 +1621,28 @@ impl BrowserCore {
         out
     }
 
+    pub fn export_full_backup_json(&self) -> String {
+        serde_json::to_string_pretty(&self.data).unwrap_or_else(|_| "{}".into())
+    }
+
+    pub fn allocate_download_id(&mut self) -> u64 {
+        self.uid_counter += 1;
+        self.uid_counter
+    }
+
     fn import_bookmarks_html(&mut self, html: &str) -> usize {
         let mut added = 0usize;
         let lower = html.to_ascii_lowercase();
         let mut idx = 0usize;
         while let Some(a_start) = lower[idx..].find("<a ") {
             let abs_start = idx + a_start;
-            let Some(href_pos) = lower[abs_start..].find("href=\"") else {
-                break;
-            };
+            let Some(href_pos) = lower[abs_start..].find("href=\"") else { break; };
             let url_start = abs_start + href_pos + 6;
-            let Some(url_end_rel) = html[url_start..].find('"') else {
-                break;
-            };
+            let Some(url_end_rel) = html[url_start..].find('"') else { break; };
             let url = html[url_start..url_start + url_end_rel].trim().to_string();
-            let Some(tag_close_rel) = html[url_start + url_end_rel..].find('>') else {
-                break;
-            };
+            let Some(tag_close_rel) = html[url_start + url_end_rel..].find('>') else { break; };
             let title_start = url_start + url_end_rel + tag_close_rel + 1;
-            let Some(a_close_rel) = lower[title_start..].find("</a>") else {
-                break;
-            };
+            let Some(a_close_rel) = lower[title_start..].find("</a>") else { break; };
             let title = html[title_start..title_start + a_close_rel].trim().to_string();
             idx = title_start + a_close_rel + 4;
 
@@ -1111,20 +1677,22 @@ impl BrowserCore {
     }
 
     fn hibernate_excess_tabs(&mut self) {
-        if !self.data.settings.auto_hibernate_inactive_tabs {
-            return;
-        }
+        if !self.data.settings.auto_hibernate_inactive_tabs { return; }
         let max_live = self.data.settings.max_live_webviews.clamp(2, 12);
         let active_id = self.active_tab_id.clone();
+        let sec_id = self.split_screen.secondary_tab_id.clone();
         let mut live: Vec<(String, u64)> = self
             .tabs
             .iter()
-            .filter(|t| !t.is_start_page && !t.is_hibernated && t.id != active_id)
+            .filter(|t| {
+                !t.is_start_page
+                    && !t.is_hibernated
+                    && t.id != active_id
+                    && sec_id.as_deref() != Some(t.id.as_str())
+            })
             .map(|t| (t.id.clone(), t.last_accessed_at))
             .collect();
-        if live.len() < max_live {
-            return;
-        }
+        if live.len() < max_live { return; }
         live.sort_by_key(|(_, ts)| *ts);
         let to_evict = live.len().saturating_sub(max_live - 1);
         for (evict_id, _) in live.into_iter().take(to_evict) {
@@ -1136,29 +1704,60 @@ impl BrowserCore {
     }
 }
 
-fn new_start_tab(id: String, is_private: bool, zoom: i32) -> BrowserTab {
+fn classify_download_category(file_name: &str, mime: &str) -> String {
+    let ext = file_name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let m = mime.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "psd" => "Images".into(),
+        "mp4" | "mkv" | "webm" | "mov" | "avi" => "Videos".into(),
+        "apk" | "exe" | "msi" | "dmg" | "deb" => "Applications".into(),
+        "zip" | "rar" | "7z" | "tar" | "gz" | "xz" => "Archives".into(),
+        "pdf" => "PDFs".into(),
+        "ppt" | "pptx" | "key" | "odp" => "Presentations".into(),
+        _ if m.starts_with("image/") => "Images".into(),
+        _ if m.starts_with("video/") => "Videos".into(),
+        _ if m.contains("pdf") => "PDFs".into(),
+        _ => "Other".into(),
+    }
+}
+
+fn new_start_tab(id: String, workspace_id: String, is_private: bool, zoom: i32) -> BrowserTab {
     BrowserTab {
         id,
         title: if is_private { "Private Tab".into() } else { "New Tab".into() },
         url: String::new(),
+        workspace_id,
         is_private,
         is_start_page: true,
-        can_go_back: false,
-        can_go_forward: false,
-        is_loading: false,
-        progress: 0,
         zoom_percent: zoom,
-        is_desktop_mode: false,
-        is_reader_mode_available: false,
-        is_reader_mode_active: false,
-        blocked_ads_count: 0,
-        blocked_popups_count: 0,
-        last_blocked_popup_url: None,
-        safe_browsing_threat_url: None,
-        is_translated: false,
-        translated_language: None,
         last_accessed_at: now_ms(),
-        is_hibernated: false,
+        ..BrowserTab::default()
+    }
+}
+
+fn new_url_tab(
+    id: String,
+    url: String,
+    workspace_id: String,
+    group_id: Option<String>,
+    is_private: bool,
+    is_app_mode: bool,
+    zoom: i32,
+) -> BrowserTab {
+    BrowserTab {
+        id,
+        title: format_display_host(&url),
+        url,
+        workspace_id,
+        group_id,
+        is_private,
+        is_app_mode,
+        is_start_page: false,
+        is_loading: true,
+        progress: 10,
+        zoom_percent: zoom,
+        last_accessed_at: now_ms(),
+        ..BrowserTab::default()
     }
 }
 
@@ -1174,4 +1773,18 @@ fn escape_html(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+trait IterNoneExt<T> {
+    fn none<F>(&mut self, f: F) -> bool
+    where
+        F: FnMut(&T) -> bool;
+}
+impl<T, I: Iterator<Item = T>> IterNoneExt<T> for I {
+    fn none<F>(&mut self, mut f: F) -> bool
+    where
+        F: FnMut(&T) -> bool,
+    {
+        !self.any(|x| f(&x))
+    }
 }

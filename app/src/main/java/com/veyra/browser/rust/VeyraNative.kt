@@ -7,9 +7,7 @@ import android.media.MediaMetadataRetriever
 import com.veyra.browser.R
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.io.File
@@ -89,7 +87,10 @@ data class StartPageWidgetsConfig(
     @SerialName("show_frequently_visited") val showFrequentlyVisited: Boolean = true,
     @SerialName("show_bookmarks") val showBookmarks: Boolean = true,
     @SerialName("show_recently_visited") val showRecentlyVisited: Boolean = true,
-    @SerialName("show_privacy_stats") val showPrivacyStats: Boolean = true
+    @SerialName("show_privacy_stats") val showPrivacyStats: Boolean = true,
+    @SerialName("show_reading_list_card") val showReadingListCard: Boolean = true,
+    @SerialName("show_quick_notes_card") val showQuickNotesCard: Boolean = false,
+    @SerialName("custom_greeting") val customGreeting: String = ""
 )
 
 @Serializable
@@ -103,15 +104,36 @@ data class SearchEngine(
 )
 
 @Serializable
+data class CustomThemePreset(
+    val id: String = "veyra_default",
+    val name: String = "Veyra Obsidian",
+    @SerialName("primary_argb") val primaryArgb: Long = 0xFFD95BFF,
+    @SerialName("secondary_argb") val secondaryArgb: Long = 0xFF6B8CFF,
+    @SerialName("surface_argb") val surfaceArgb: Long = 0xFF10141B,
+    @SerialName("glass_intensity") val glassIntensity: Float = 0.84f,
+    @SerialName("glass_refraction") val glassRefraction: Float = 0.72f,
+    @SerialName("corner_radius_dp") val cornerRadiusDp: Float = 18f,
+    @SerialName("is_dark") val isDark: Boolean = true
+)
+
+@Serializable
 data class BrowserSettings(
     @SerialName("theme_mode") val themeMode: ThemeMode = ThemeMode.DARK,
     @SerialName("accent_preset") val accentPreset: AccentPreset = AccentPreset.VIOLET,
     @SerialName("auto_match_background_buttons") val autoMatchBackgroundButtons: Boolean = true,
+    @SerialName("custom_theme_id") val customThemeId: String? = null,
+    @SerialName("custom_primary_argb") val customPrimaryArgb: Long? = null,
+    @SerialName("custom_secondary_argb") val customSecondaryArgb: Long? = null,
+    @SerialName("custom_surface_argb") val customSurfaceArgb: Long? = null,
+    @SerialName("custom_corner_radius_dp") val customCornerRadiusDp: Float = 18f,
     @SerialName("glass_intensity") val glassIntensity: Float = 0.84f,
     @SerialName("glass_refraction_strength") val glassRefractionStrength: Float = 0.72f,
     @SerialName("glass_blur_enabled") val glassBlurEnabled: Boolean = true,
     @SerialName("address_bar_position") val addressBarPosition: AddressBarPosition = AddressBarPosition.BOTTOM,
     @SerialName("compact_toolbar") val compactToolbar: Boolean = false,
+    @SerialName("show_sidebar_button") val showSidebarButton: Boolean = true,
+    @SerialName("show_home_button") val showHomeButton: Boolean = true,
+    @SerialName("show_forward_button") val showForwardButton: Boolean = true,
     val background: BackgroundConfig = BackgroundConfig(),
     val widgets: StartPageWidgetsConfig = StartPageWidgetsConfig(),
     @SerialName("selected_search_engine_id") val selectedSearchEngineId: String = "duckduckgo",
@@ -129,6 +151,7 @@ data class BrowserSettings(
     @SerialName("clear_history_on_exit") val clearHistoryOnExit: Boolean = false,
     @SerialName("clear_cookies_on_exit") val clearCookiesOnExit: Boolean = false,
     @SerialName("ask_before_dangerous_downloads") val askBeforeDangerousDownloads: Boolean = true,
+    @SerialName("max_concurrent_downloads") val maxConcurrentDownloads: Int = 2,
     @SerialName("show_bookmarks_on_start_page") val showBookmarksOnStartPage: Boolean = true,
     @SerialName("startup_behavior") val startupBehavior: StartupBehavior = StartupBehavior.START_PAGE,
     @SerialName("custom_homepage_url") val customHomepageUrl: String = "https://duckduckgo.com",
@@ -164,10 +187,76 @@ data class BrowserSettings(
 }
 
 @Serializable
+data class Workspace(
+    val id: String = "ws_personal",
+    val name: String = "Personal",
+    @SerialName("icon_name") val iconName: String = "Home",
+    @SerialName("color_argb") val colorArgb: Long = 0xFFD95BFF
+)
+
+@Serializable
+data class TabGroup(
+    val id: String = "grp_general",
+    val name: String = "General",
+    val category: String = "Custom",
+    @SerialName("color_argb") val colorArgb: Long = 0xFF6B8CFF,
+    val collapsed: Boolean = false,
+    @SerialName("workspace_id") val workspaceId: String = "ws_personal"
+)
+
+@Serializable
+data class SplitScreenState(
+    val enabled: Boolean = false,
+    @SerialName("secondary_tab_id") val secondaryTabId: String? = null,
+    @SerialName("split_ratio") val splitRatio: Float = 0.5f,
+    @SerialName("focused_pane") val focusedPane: Int = 0
+)
+
+@Serializable
+data class BrowserExtension(
+    val id: String = "",
+    val name: String = "",
+    val author: String = "",
+    val description: String = "",
+    val version: String = "1.0.0",
+    val rating: Float = 4.8f,
+    val category: String = "Utility",
+    val installed: Boolean = false,
+    val enabled: Boolean = false,
+    @SerialName("host_pattern") val hostPattern: String = "*",
+    @SerialName("content_js") val contentJs: String = "",
+    @SerialName("content_css") val contentCss: String = ""
+)
+
+@Serializable
+data class ReadingListItem(
+    val id: Long = 0L,
+    val title: String = "",
+    val url: String = "",
+    val excerpt: String = "",
+    @SerialName("is_read") val isRead: Boolean = false,
+    @SerialName("added_at") val addedAt: Long = 0L
+)
+
+@Serializable
+data class QuickNote(
+    val id: Long = 0L,
+    val title: String = "",
+    val content: String = "",
+    @SerialName("attached_url") val attachedUrl: String? = null,
+    val pinned: Boolean = false,
+    @SerialName("updated_at") val updatedAt: Long = 0L
+)
+
+@Serializable
 data class BrowserTab(
     val id: String = "",
     val title: String = "New Tab",
     val url: String = "",
+    @SerialName("workspace_id") val workspaceId: String = "ws_personal",
+    @SerialName("group_id") val groupId: String? = null,
+    @SerialName("is_pinned") val isPinned: Boolean = false,
+    @SerialName("is_app_mode") val isAppMode: Boolean = false,
     @SerialName("is_private") val isPrivate: Boolean = false,
     @SerialName("is_start_page") val isStartPage: Boolean = true,
     @SerialName("can_go_back") val canGoBack: Boolean = false,
@@ -216,19 +305,23 @@ data class HistoryItem(
 )
 
 @Serializable
-enum class DownloadStatus { PENDING, RUNNING, COMPLETED, FAILED, CANCELLED }
+enum class DownloadStatus { PENDING, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED }
 
 @Serializable
 data class DownloadItem(
-    val id: Long,
-    @SerialName("file_name") val fileName: String,
-    val url: String,
-    @SerialName("mime_type") val mimeType: String,
+    val id: Long = 0L,
+    @SerialName("file_name") val fileName: String = "",
+    val url: String = "",
+    @SerialName("mime_type") val mimeType: String = "application/octet-stream",
+    val category: String = "Other",
     @SerialName("total_bytes") val totalBytes: Long = 0L,
     @SerialName("downloaded_bytes") val downloadedBytes: Long = 0L,
+    @SerialName("speed_bps") val speedBps: Long = 0L,
+    @SerialName("eta_seconds") val etaSeconds: Long = -1L,
+    @SerialName("speed_history") val speedHistory: List<Long> = emptyList(),
     val status: DownloadStatus = DownloadStatus.PENDING,
+    @SerialName("local_path") val localPath: String? = null,
     @SerialName("local_uri") val localUri: String? = null,
-    @SerialName("system_download_id") val systemDownloadId: Long = -1L,
     @SerialName("created_at") val createdAt: Long = 0L
 )
 
@@ -329,6 +422,14 @@ data class ThemeGlassBundle(
 @Serializable
 data class BrowserSnapshot(
     val settings: BrowserSettings = BrowserSettings(),
+    val workspaces: List<Workspace> = listOf(Workspace()),
+    @SerialName("active_workspace_id") val activeWorkspaceId: String = "ws_personal",
+    @SerialName("tab_groups") val tabGroups: List<TabGroup> = emptyList(),
+    @SerialName("split_screen") val splitScreen: SplitScreenState = SplitScreenState(),
+    val extensions: List<BrowserExtension> = emptyList(),
+    @SerialName("custom_themes") val customThemes: List<CustomThemePreset> = emptyList(),
+    @SerialName("reading_list") val readingList: List<ReadingListItem> = emptyList(),
+    @SerialName("quick_notes") val quickNotes: List<QuickNote> = emptyList(),
     val tabs: List<BrowserTab> = listOf(BrowserTab(id = "tab_init")),
     @SerialName("active_tab_id") val activeTabId: String = "tab_init",
     val bookmarks: List<BookmarkItem> = emptyList(),
@@ -339,6 +440,7 @@ data class BrowserSnapshot(
     @SerialName("site_permissions") val sitePermissions: List<SitePermission> = emptyList(),
     val shortcuts: List<ShortcutItem> = emptyList(),
     @SerialName("closed_tabs") val closedTabs: List<ClosedTabRecord> = emptyList(),
+    @SerialName("last_session_urls") val lastSessionUrls: List<String> = emptyList(),
     val credentials: List<SavedCredential> = emptyList(),
     @SerialName("autofill_profile") val autofillProfile: AutofillProfile = AutofillProfile(),
     @SerialName("total_ads_blocked") val totalAdsBlocked: Long = 0L,
@@ -352,7 +454,22 @@ data class BrowserSnapshot(
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
+
+    val secondarySplitTab: BrowserTab?
+        get() = splitScreen.secondaryTabId?.let { sid -> tabs.firstOrNull { it.id == sid } }
+
+    val focusedTab: BrowserTab
+        get() = if (splitScreen.enabled && splitScreen.focusedPane == 1) {
+            secondarySplitTab ?: activeTab
+        } else {
+            activeTab
+        }
+
+    val workspaceTabs: List<BrowserTab>
+        get() = tabs.filter { it.workspaceId == activeWorkspaceId }.ifEmpty { tabs }
 }
+
+data class QrMatrix(val size: Int, val modules: ByteArray)
 
 data class ReaderBlock(val type: String, val text: String)
 
@@ -406,7 +523,11 @@ object VeyraNative {
     @JvmStatic external fun getSnapshot(): String
     @JvmStatic external fun searchHistoryJson(query: String): String
     @JvmStatic external fun findCredentialsJson(origin: String): String
+    @JvmStatic external fun getExtensionScriptForUrl(pageUrl: String): String
     @JvmStatic external fun exportBookmarksHtml(): String
+    @JvmStatic external fun exportFullBackupJson(): String
+    @JvmStatic external fun allocateDownloadId(): Long
+    @JvmStatic external fun generateQrBytes(content: String): ByteArray?
 
     @JvmStatic external fun resolveInputToUrl(input: String, searchTemplate: String, httpsFirst: Boolean): String
     @JvmStatic external fun extractHost(url: String): String
@@ -428,6 +549,15 @@ object VeyraNative {
             fields.forEach { (k, v) -> put(k, v) }
         }
         return decodeSnapshot(dispatchAction(obj.toString()))
+    }
+
+    fun generateQr(content: String): QrMatrix? {
+        if (!isNativeLoaded) return null
+        val bytes = generateQrBytes(content) ?: return null
+        if (bytes.size < 3) return null
+        val size = (bytes[0].toInt() and 0xFF) or ((bytes[1].toInt() and 0xFF) shl 8)
+        val modules = bytes.copyOfRange(2, bytes.size)
+        return QrMatrix(size, modules)
     }
 
     fun formatDisplayHost(url: String): String {

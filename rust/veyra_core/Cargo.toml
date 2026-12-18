@@ -1,8 +1,8 @@
 [package]
 name = "veyra_core"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
-description = "Rust-first core engine for VEYRA Browser: state, tabs, persistence, AES-256-GCM vault, ad/tracker shield, safe browsing, adaptive palette, and Liquid Glass material system"
+description = "Rust-first core engine for VEYRA Browser: workspaces, tab groups, split-screen, extensions, download queue, theme studio, reading list, quick notes, QR generator, AES-256-GCM vault, and Liquid Glass"
 
 [lib]
 name = "veyra_core"
@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 aes-gcm = "0.10.3"
 getrandom = "0.2.15"
 jni = { version = "0.21.1", default-features = false }
+qrcode = { version = "0.14.1", default-features = false }
 serde = { version = "1.0.215", features = ["derive"] }
 serde_json = "1.0.133"
 url = "2.5.4"

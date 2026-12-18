@@ -29,10 +29,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -79,6 +83,8 @@ import com.veyra.browser.R
 import com.veyra.browser.rust.BookmarkItem
 import com.veyra.browser.rust.BrowserSettings
 import com.veyra.browser.rust.HistoryItem
+import com.veyra.browser.rust.QuickNote
+import com.veyra.browser.rust.ReadingListItem
 import com.veyra.browser.rust.SearchEngine
 import com.veyra.browser.rust.ShortcutItem
 import com.veyra.browser.rust.VeyraNative
@@ -103,6 +109,9 @@ fun StartPageScreen(
     frequentlyVisited: List<HistoryItem>,
     recentlyVisited: List<HistoryItem>,
     bookmarks: List<BookmarkItem>,
+    readingListCount: Int,
+    notesCount: Int,
+    hasLastSession: Boolean,
     weather: WeatherData?,
     totalBlocked: Pair<Long, Long>,
     suggestions: List<String>,
@@ -117,6 +126,7 @@ fun StartPageScreen(
     onDeleteShortcut: (ShortcutItem) -> Unit,
     onOpenPanel: (ActivePanel) -> Unit,
     onOpenPrivateTab: () -> Unit,
+    onRestoreLastSession: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVeyraPalette.current
@@ -193,7 +203,11 @@ fun StartPageScreen(
                                     color = palette.textPrimary
                                 )
                                 Text(
-                                    text = if (isPrivate) "Private Session" else "Beyond Browsing.",
+                                    text = when {
+                                        isPrivate -> "Private Session"
+                                        settings.widgets.customGreeting.isNotBlank() -> settings.widgets.customGreeting
+                                        else -> "Beyond Browsing."
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isPrivate) palette.privateAccent else palette.accentPrimary
                                 )
@@ -271,6 +285,34 @@ fun StartPageScreen(
                             icon = Icons.Rounded.Wallpaper,
                             selected = true,
                             onClick = { onOpenPanel(ActivePanel.BACKGROUND_CUSTOMIZER) }
+                        )
+                    }
+                    item {
+                        HudPillButton(
+                            label = "Themes",
+                            icon = Icons.Rounded.Palette,
+                            onClick = { onOpenPanel(ActivePanel.THEME_STUDIO) }
+                        )
+                    }
+                    item {
+                        HudPillButton(
+                            label = "Extensions",
+                            icon = Icons.Rounded.Extension,
+                            onClick = { onOpenPanel(ActivePanel.EXTENSIONS) }
+                        )
+                    }
+                    item {
+                        HudPillButton(
+                            label = "Notes",
+                            icon = Icons.Rounded.EditNote,
+                            onClick = { onOpenPanel(ActivePanel.QUICK_NOTES) }
+                        )
+                    }
+                    item {
+                        HudPillButton(
+                            label = "Reading",
+                            icon = Icons.Rounded.Bookmarks,
+                            onClick = { onOpenPanel(ActivePanel.READING_LIST) }
                         )
                     }
                     item {
@@ -622,40 +664,90 @@ fun StartPageScreen(
                 }
             }
 
-            // 5. Privacy Shield Strip (Compact flat HUD row)
-            if (settings.widgets.showPrivacyStats) {
+            // 5. Privacy Shield & Session / Reading / Notes Strip
+            if (settings.widgets.showPrivacyStats || hasLastSession || settings.widgets.showReadingListCard || settings.widgets.showQuickNotesCard) {
                 item {
-                    LiquidGlassBox(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 18.dp,
-                        onClick = { onOpenPanel(ActivePanel.SETTINGS) }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Shield,
-                                    contentDescription = null,
-                                    tint = palette.accentPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = "Shield Active",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = palette.textPrimary
-                                )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasLastSession && !isPrivate) {
+                            LiquidGlassBox(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 18.dp,
+                                onClick = onRestoreLastSession
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Restore Previous Session", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                                    Text("Open tabs", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = palette.accentPrimary)
+                                }
                             }
-                            Text(
-                                text = "${totalBlocked.first} ads · ${totalBlocked.second} trackers blocked",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = palette.textSecondary
-                            )
+                        }
+
+                        if (settings.widgets.showReadingListCard || settings.widgets.showQuickNotesCard) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (settings.widgets.showReadingListCard) {
+                                    LiquidGlassBox(
+                                        modifier = Modifier.weight(1f),
+                                        cornerRadius = 18.dp,
+                                        onClick = { onOpenPanel(ActivePanel.READING_LIST) }
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp)) {
+                                            Text("Reading List", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                                            Text("$readingListCount saved", style = MaterialTheme.typography.labelSmall, color = palette.accentSecondary)
+                                        }
+                                    }
+                                }
+                                if (settings.widgets.showQuickNotesCard) {
+                                    LiquidGlassBox(
+                                        modifier = Modifier.weight(1f),
+                                        cornerRadius = 18.dp,
+                                        onClick = { onOpenPanel(ActivePanel.QUICK_NOTES) }
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp)) {
+                                            Text("Quick Notes", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                                            Text("$notesCount notes", style = MaterialTheme.typography.labelSmall, color = palette.accentPrimary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (settings.widgets.showPrivacyStats) {
+                            LiquidGlassBox(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 18.dp,
+                                onClick = { onOpenPanel(ActivePanel.SETTINGS) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Shield,
+                                            contentDescription = null,
+                                            tint = palette.accentPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = "Shield Active",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = palette.textPrimary
+                                        )
+                                    }
+                                    Text(
+                                        text = "${totalBlocked.first} ads · ${totalBlocked.second} trackers blocked",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.textSecondary
+                                    )
+                                }
+                            }
                         }
                     }
                 }

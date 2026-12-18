@@ -88,9 +88,10 @@ class VeyraWebViewPool(
     private val context: Context get() = contextWrapper
     private val webViews = ConcurrentHashMap<String, WebView>()
     private val tabCurrentUrls = ConcurrentHashMap<String, String>()
+    private val tabDesktopMode = ConcurrentHashMap<String, Boolean>()
     private val sitePermissionsCache = ConcurrentHashMap<String, SitePermission>()
     private val desktopUa =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private var defaultMobileUa: String? = null
 
     @Volatile
@@ -172,6 +173,10 @@ class VeyraWebViewPool(
             zoomPercent = tab.zoomPercent,
             isDesktop = tab.isDesktopMode
         )
+        tabDesktopMode[tab.id] = tab.isDesktopMode
+        if (tab.isDesktopMode) {
+            wv.setInitialScale(45)
+        }
 
         wv.webViewClient = createWebViewClient(tab.id, tab.isPrivate)
         wv.webChromeClient = createWebChromeClient(tab.id, tab.isPrivate)
@@ -222,6 +227,9 @@ class VeyraWebViewPool(
             textZoom = zoomPercent ?: settings.defaultZoomPercent
             if (isDesktop != null) {
                 userAgentString = if (isDesktop) desktopUa else defaultMobileUa
+                if (isDesktop) {
+                    layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
+                }
             }
         }
 
@@ -254,6 +262,10 @@ class VeyraWebViewPool(
             headers["DNT"] = "1"
             headers["Sec-GPC"] = "1"
         }
+        if (tabDesktopMode[tabId] == true) {
+            headers["Sec-CH-UA-Mobile"] = "?0"
+            headers["Sec-CH-UA-Platform"] = "\"Windows\""
+        }
         wv.post {
             if (headers.isEmpty()) wv.loadUrl(rawUrl) else wv.loadUrl(rawUrl, headers)
         }
@@ -266,9 +278,32 @@ class VeyraWebViewPool(
     }
 
     fun applyDesktopMode(tabId: String, enabled: Boolean) {
-        webViews[tabId]?.let { wv ->
-            wv.post {
-                wv.settings.userAgentString = if (enabled) desktopUa else defaultMobileUa
+        tabDesktopMode[tabId] = enabled
+        val wv = webViews[tabId] ?: return
+        wv.post {
+            wv.settings.userAgentString = if (enabled) desktopUa else defaultMobileUa
+            wv.settings.useWideViewPort = true
+            wv.settings.loadWithOverviewMode = true
+            wv.setInitialScale(if (enabled) 45 else 0)
+            val current = wv.url
+            if (!current.isNullOrBlank()) {
+                val headers = mutableMapOf<String, String>()
+                if (currentSettings.doNotTrackEnabled) {
+                    headers["DNT"] = "1"
+                    headers["Sec-GPC"] = "1"
+                }
+                if (enabled) {
+                    headers["Sec-CH-UA-Mobile"] = "?0"
+                    headers["Sec-CH-UA-Platform"] = "\"Windows\""
+                }
+                // Strip m. subdomain if switching to desktop so sites serve desktop URL cleanly
+                val targetUrl = if (enabled && current.contains("://m.")) {
+                    current.replaceFirst("://m.", "://www.")
+                } else {
+                    current
+                }
+                wv.loadUrl(targetUrl, headers)
+            } else {
                 wv.reload()
             }
         }
@@ -276,6 +311,7 @@ class VeyraWebViewPool(
 
     fun destroyTab(tabId: String) {
         tabCurrentUrls.remove(tabId)
+        tabDesktopMode.remove(tabId)
         val wv = webViews.remove(tabId) ?: return
         wv.post {
             (wv.parent as? ViewGroup)?.removeView(wv)
@@ -420,11 +456,19 @@ class VeyraWebViewPool(
                     wv.evaluateJavascript(COSMETIC_AD_HIDE_JS, null)
                 }
 
-                if (currentSettings.forceEnableZoom) {
+                if (tabDesktopMode[tabId] == true) {
+                    wv.evaluateJavascript(DESKTOP_VIEWPORT_JS, null)
+                } else if (currentSettings.forceEnableZoom) {
                     wv.evaluateJavascript(
                         "(function(){var m=document.querySelector('meta[name=viewport]');if(m){m.setAttribute('content','width=device-width,initial-scale=1,user-scalable=yes');}})();",
                         null
                     )
+                }
+
+                // Run active Rust-managed Browser Extensions (CSS & JS content scripts)
+                val extScript = VeyraNative.getExtensionScriptForUrl(finishedUrl)
+                if (extScript.isNotBlank()) {
+                    wv.evaluateJavascript(extScript, null)
                 }
 
                 if (!isPrivate && (currentSettings.autofillEnabled || currentSettings.savePasswordsPrompt)) {
@@ -613,6 +657,20 @@ class VeyraWebViewPool(
     }
 
     companion object {
+        private const val DESKTOP_VIEWPORT_JS = """
+            (function() {
+                try {
+                    var m = document.querySelector('meta[name="viewport"]');
+                    if (!m) {
+                        m = document.createElement('meta');
+                        m.name = 'viewport';
+                        (document.head || document.documentElement).appendChild(m);
+                    }
+                    m.setAttribute('content', 'width=1280, initial-scale=0.35, user-scalable=yes');
+                } catch (e) {}
+            })();
+        """
+
         private const val COSMETIC_AD_HIDE_JS = """
             (function() {
                 if (window.__veyraCosmeticApplied) return;

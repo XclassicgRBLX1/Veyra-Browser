@@ -1,5 +1,7 @@
 package com.veyra.browser.ui.panels
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,14 +37,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.veyra.browser.rust.AccentPreset
 import com.veyra.browser.rust.AddressBarPosition
 import com.veyra.browser.rust.BrowserSettings
@@ -58,21 +63,52 @@ import com.veyra.browser.ui.theme.LocalVeyraPalette
 fun SettingsScreen(
     settings: BrowserSettings,
     sitePermissions: List<SitePermission>,
+    hasLastSession: Boolean,
     onUpdateSettings: ((BrowserSettings) -> BrowserSettings) -> Unit,
     onAddCustomSearchEngine: (name: String, template: String) -> Unit,
     onDeleteCustomSearchEngine: (id: String) -> Unit,
     onOpenPanel: (ActivePanel) -> Unit,
     onDeleteSitePermission: (SitePermission) -> Unit,
     onClearData: (history: Boolean, cookies: Boolean, cache: Boolean, downloads: Boolean) -> Unit,
+    onRestoreSession: () -> Unit,
+    onExportBackupJson: () -> String,
+    onImportBackupJson: (String) -> Unit,
+    onToast: (String) -> Unit,
     onResetSettings: () -> Unit,
     onClose: () -> Unit
 ) {
     val palette = LocalVeyraPalette.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showAddEngineDialog by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     var showSitePermsDialog by remember { mutableStateOf(false) }
     var customHomeText by remember(settings.customHomepageUrl) { mutableStateOf(settings.customHomepageUrl) }
+    var greetingText by remember(settings.widgets.customGreeting) { mutableStateOf(settings.widgets.customGreeting) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val json = onExportBackupJson()
+                runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) } }
+                onToast("VEYRA settings & data exported")
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val raw = runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+                if (!raw.isNullOrBlank()) onImportBackupJson(raw)
+            }
+        }
+    }
 
     PanelScaffold(title = "VEYRA Settings", onClose = onClose) {
         LazyColumn(
@@ -168,12 +204,25 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Backgrounds & Start Page Widgets
+            // 2. Backgrounds & Custom New Tab
             item {
-                SettingsCard("Backgrounds & Start Page") {
+                SettingsCard("Backgrounds & Custom New Tab") {
+                    NavActionRow("Theme Studio (Colors, Toolbar & Presets)") {
+                        onOpenPanel(ActivePanel.THEME_STUDIO)
+                    }
                     NavActionRow("Customize Wallpaper, Video & Blur") {
                         onOpenPanel(ActivePanel.BACKGROUND_CUSTOMIZER)
                     }
+                    OutlinedTextField(
+                        value = greetingText,
+                        onValueChange = {
+                            greetingText = it
+                            onUpdateSettings { s -> s.copy(widgets = s.widgets.copy(customGreeting = it)) }
+                        },
+                        label = { Text("Custom New Tab Greeting") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     SettingSwitch("Clock & Date Widget", settings.widgets.showClock) {
                         onUpdateSettings { s -> s.copy(widgets = s.widgets.copy(showClock = it)) }
                     }
@@ -191,6 +240,12 @@ fun SettingsScreen(
                     }
                     SettingSwitch("Recently Visited Sites", settings.widgets.showRecentlyVisited) {
                         onUpdateSettings { s -> s.copy(widgets = s.widgets.copy(showRecentlyVisited = it)) }
+                    }
+                    SettingSwitch("Reading List Card", settings.widgets.showReadingListCard) {
+                        onUpdateSettings { s -> s.copy(widgets = s.widgets.copy(showReadingListCard = it)) }
+                    }
+                    SettingSwitch("Quick Notes Card", settings.widgets.showQuickNotesCard) {
+                        onUpdateSettings { s -> s.copy(widgets = s.widgets.copy(showQuickNotesCard = it)) }
                     }
                     SettingSwitch("Privacy Shield Stats Card", settings.widgets.showPrivacyStats) {
                         onUpdateSettings { s -> s.copy(widgets = s.widgets.copy(showPrivacyStats = it)) }
@@ -300,28 +355,48 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Downloads & Bookmarks
+            // 5. Downloads, Import/Export & Extensions
             item {
-                SettingsCard("Downloads & Bookmarks") {
+                SettingsCard("Downloads, Import/Export & Extensions") {
                     SettingSwitch("Warn Before Dangerous Downloads (.apk, .exe)", settings.askBeforeDangerousDownloads) {
                         onUpdateSettings { s -> s.copy(askBeforeDangerousDownloads = it) }
                     }
+                    SliderControl(
+                        label = "Concurrent Download Queue",
+                        valueText = "${settings.maxConcurrentDownloads}",
+                        value = settings.maxConcurrentDownloads.toFloat(),
+                        range = 1f..5f
+                    ) { v -> onUpdateSettings { it.copy(maxConcurrentDownloads = v.toInt()) } }
                     SettingSwitch("Show Bookmarks Strip on Start Page", settings.showBookmarksOnStartPage) {
                         onUpdateSettings { s -> s.copy(showBookmarksOnStartPage = it) }
                     }
-                    Text("Download Folder: /Downloads/VEYRA", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
+                    NavActionRow("Extensions Manager & Store") {
+                        onOpenPanel(ActivePanel.EXTENSIONS)
+                    }
                     NavActionRow("Manage Bookmarks & HTML Import/Export") {
                         onOpenPanel(ActivePanel.BOOKMARKS)
                     }
-                    NavActionRow("Manage Downloads") {
+                    NavActionRow("Manage Download Queue") {
                         onOpenPanel(ActivePanel.DOWNLOADS)
+                    }
+                    NavActionRow("Export Full VEYRA Backup (.json)") {
+                        exportBackupLauncher.launch("veyra_backup.json")
+                    }
+                    NavActionRow("Import Full VEYRA Backup (.json)") {
+                        importBackupLauncher.launch(arrayOf("application/json", "*/*"))
                     }
                 }
             }
 
-            // 6. Startup & Tabs
+            // 6. Startup, Session Restore & Tabs
             item {
-                SettingsCard("Startup & Tabs") {
+                SettingsCard("Startup, Session Restore & Tabs") {
+                    if (hasLastSession) {
+                        NavActionRow("Restore Previous Session Tabs") {
+                            onRestoreSession()
+                            onClose()
+                        }
+                    }
                     Text("On Startup", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(

@@ -1,9 +1,14 @@
 package com.veyra.browser
 
+import android.app.PictureInPictureParams
 import android.app.SearchManager
 import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.KeyEvent
 import android.webkit.WebChromeClient
 import androidx.activity.ComponentActivity
@@ -16,6 +21,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -42,14 +50,18 @@ class MainActivity : ComponentActivity() {
         vm.webViewPool.attachActivity(this)
 
         vm.onLaunchFilePicker = { intent -> filePickerLauncher.launch(intent) }
+        vm.onRequestPip = { enterBrowserPip() }
+        vm.onPinWebsiteAppShortcut = { title, url -> pinWebsiteShortcut(title, url) }
+
         handleIncomingIntent(intent)
 
         setContent {
             val snap by vm.snapshot.collectAsState()
             val isFullscreen by vm.isFullscreen.collectAsState()
             val customVideo by vm.customVideoView.collectAsState()
+            val isAppMode = snap.focusedTab.isAppMode
 
-            LaunchedEffect(isFullscreen, customVideo) {
+            LaunchedEffect(isFullscreen, customVideo, isAppMode) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -69,6 +81,42 @@ class MainActivity : ComponentActivity() {
                 BrowserScreen(vm = vm, focusAddressTrigger = focusAddressTrigger)
             }
         }
+    }
+
+    private fun enterBrowserPip() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            runCatching { enterPictureInPictureMode(params) }
+                .onFailure { vm.showToast("Picture-in-Picture unavailable on this device") }
+        } else {
+            vm.showToast("Picture-in-Picture requires Android 8.0+")
+        }
+    }
+
+    private fun pinWebsiteShortcut(title: String, url: String) {
+        if (ShortcutManagerCompat.isRequestPinShortcutSupported(this)) {
+            val launchIntent = Intent(this, MainActivity::class.java).apply {
+                action = ACTION_OPEN_WEB_APP
+                data = Uri.parse(url)
+                putExtra("app_title", title)
+            }
+            val shortcut = ShortcutInfoCompat.Builder(this, "webapp_${url.hashCode()}")
+                .setShortLabel(title.take(24).ifBlank { "Web App" })
+                .setIcon(IconCompat.createWithResource(this, R.mipmap.ic_launcher))
+                .setIntent(launchIntent)
+                .build()
+            ShortcutManagerCompat.requestPinShortcut(this, shortcut, null)
+            vm.showToast("Added \"$title\" to Home Screen")
+        } else {
+            vm.toggleAppMode()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        vm.setInPipMode(isInPictureInPictureMode)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -97,6 +145,12 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
+            ACTION_OPEN_WEB_APP -> {
+                val url = intent.dataString
+                if (!url.isNullOrBlank()) {
+                    vm.createNewTab(url = url, isPrivate = false, inBackground = false, isAppMode = true)
+                }
+            }
             Intent.ACTION_VIEW -> {
                 val url = intent.dataString
                 if (!url.isNullOrBlank()) vm.createNewTab(url = url, isPrivate = false, inBackground = false)
@@ -136,5 +190,9 @@ class MainActivity : ComponentActivity() {
             alt && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> { vm.goForward(); return true }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    companion object {
+        const val ACTION_OPEN_WEB_APP = "com.veyra.browser.OPEN_WEB_APP"
     }
 }

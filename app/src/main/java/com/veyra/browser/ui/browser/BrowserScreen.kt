@@ -1,15 +1,19 @@
 package com.veyra.browser.ui.browser
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +42,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowForward
@@ -44,11 +51,14 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.History
@@ -56,12 +66,18 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Splitscreen
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
@@ -98,6 +114,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
@@ -121,10 +139,15 @@ import com.veyra.browser.ui.panels.BackgroundCustomizerScreen
 import com.veyra.browser.ui.panels.BookmarksScreen
 import com.veyra.browser.ui.panels.DevToolsSheet
 import com.veyra.browser.ui.panels.DownloadsScreen
+import com.veyra.browser.ui.panels.ExtensionsScreen
 import com.veyra.browser.ui.panels.HistoryScreen
 import com.veyra.browser.ui.panels.PasswordManagerScreen
+import com.veyra.browser.ui.panels.QrGeneratorScreen
+import com.veyra.browser.ui.panels.QuickNotesScreen
+import com.veyra.browser.ui.panels.ReadingListScreen
 import com.veyra.browser.ui.panels.SettingsScreen
 import com.veyra.browser.ui.panels.SiteShieldSheet
+import com.veyra.browser.ui.panels.ThemeStudioScreen
 import com.veyra.browser.ui.startpage.StartPageScreen
 import com.veyra.browser.ui.theme.AdaptivePrimaryButton
 import com.veyra.browser.ui.theme.LiquidGlassBox
@@ -142,14 +165,21 @@ fun BrowserScreen(
     val palette = LocalVeyraPalette.current
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val snap by vm.snapshot.collectAsState()
     val settings = snap.settings
     val tabs = snap.tabs
     val activeTab = snap.activeTab
+    val secondaryTab = snap.secondarySplitTab
+    val focusedTab = snap.focusedTab
+    val split = snap.splitScreen
+
     val thumbnails by vm.thumbnails.collectAsState()
     val activePanel by vm.activePanel.collectAsState()
+    val sidebarOpen by vm.sidebarOpen.collectAsState()
     val isFullscreen by vm.isFullscreen.collectAsState()
+    val isInPipMode by vm.isInPipMode.collectAsState()
     val customVideoView by vm.customVideoView.collectAsState()
     val readerArticle by vm.readerArticle.collectAsState()
     val findState by vm.findState.collectAsState()
@@ -162,8 +192,8 @@ fun BrowserScreen(
     val pendingPermission by vm.pendingPermission.collectAsState()
     val toastMessage by vm.toastMessage.collectAsState()
 
-    val isBookmarked = remember(snap.bookmarks, activeTab.url) {
-        activeTab.url.isNotBlank() && snap.bookmarks.any { it.url == activeTab.url }
+    val isBookmarked = remember(snap.bookmarks, focusedTab.url) {
+        focusedTab.url.isNotBlank() && snap.bookmarks.any { it.url == focusedTab.url }
     }
 
     var showMenuSheet by remember { mutableStateOf(false) }
@@ -173,8 +203,8 @@ fun BrowserScreen(
     var startSearchFocusTrigger by remember { mutableIntStateOf(0) }
     val addressFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(activeTab.id, activeTab.isStartPage) {
-        if (activeTab.isStartPage) isEditingOmnibox = false
+    LaunchedEffect(focusedTab.id, focusedTab.isStartPage) {
+        if (focusedTab.isStartPage) isEditingOmnibox = false
     }
 
     LaunchedEffect(isEditingOmnibox) {
@@ -189,11 +219,11 @@ fun BrowserScreen(
 
     LaunchedEffect(focusAddressTrigger) {
         if (focusAddressTrigger > 0) {
-            if (activeTab.isStartPage) {
+            if (focusedTab.isStartPage) {
                 isEditingOmnibox = false
                 startSearchFocusTrigger++
             } else {
-                val url = activeTab.url
+                val url = focusedTab.url
                 omniboxValue = TextFieldValue(url, TextRange(0, url.length))
                 isEditingOmnibox = true
             }
@@ -217,6 +247,7 @@ fun BrowserScreen(
     BackHandler(enabled = true) {
         when {
             customVideoView != null -> customVideoView?.second?.onCustomViewHidden()
+            sidebarOpen -> vm.setSidebarOpen(false)
             activePanel != ActivePanel.NONE -> vm.setActivePanel(ActivePanel.NONE)
             isEditingOmnibox -> {
                 isEditingOmnibox = false
@@ -228,32 +259,68 @@ fun BrowserScreen(
         }
     }
 
+    val hideChrome = isFullscreen || isInPipMode || focusedTab.isAppMode
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.backgroundBase)
-            .let { if (isFullscreen) it else it.statusBarsPadding().navigationBarsPadding() }
+            .let { if (isFullscreen || isInPipMode) it else it.statusBarsPadding().navigationBarsPadding() }
             .imePadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            if (!isFullscreen && settings.addressBarPosition == AddressBarPosition.TOP) {
+            // Website App Mode minimal header bar
+            if (focusedTab.isAppMode && !isFullscreen && !isInPipMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.surfaceSolid)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IconButton(onClick = { vm.goBack() }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                        }
+                        Text(
+                            text = focusedTab.title.ifBlank { VeyraNative.formatDisplayHost(focusedTab.url) },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { vm.reloadOrStop() }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { vm.toggleAppMode() }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Exit App Mode", tint = palette.accentPrimary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            // Optional Top Address Bar
+            if (!hideChrome && settings.addressBarPosition == AddressBarPosition.TOP) {
                 BrowserToolbar(
-                    activeTab = activeTab,
-                    tabsCount = tabs.size,
-                    isEditing = isEditingOmnibox && !activeTab.isStartPage,
+                    activeTab = focusedTab,
+                    tabsCount = snap.workspaceTabs.size,
+                    isEditing = isEditingOmnibox && !focusedTab.isStartPage,
                     omniboxValue = omniboxValue,
-                    compact = settings.compactToolbar,
+                    settings = settings,
                     focusRequester = addressFocusRequester,
                     onOmniboxValueChange = {
                         omniboxValue = it
                         vm.updateOmniboxQuery(it.text)
                     },
                     onStartEdit = {
-                        if (activeTab.isStartPage) {
+                        if (focusedTab.isStartPage) {
                             isEditingOmnibox = false
                             startSearchFocusTrigger++
                         } else {
-                            val url = activeTab.url
+                            val url = focusedTab.url
                             omniboxValue = TextFieldValue(url, TextRange(0, url.length))
                             isEditingOmnibox = true
                         }
@@ -263,6 +330,7 @@ fun BrowserScreen(
                         isEditingOmnibox = false
                         vm.clearSuggestions()
                     },
+                    onSidebar = { vm.toggleSidebar() },
                     onBack = { vm.goBack() },
                     onForward = { vm.goForward() },
                     onReloadOrStop = { vm.reloadOrStop() },
@@ -272,6 +340,38 @@ fun BrowserScreen(
                     onTabs = { vm.setActivePanel(ActivePanel.TAB_SWITCHER) },
                     onMenu = { showMenuSheet = true }
                 )
+            }
+
+            // Split-Screen Control Header
+            if (split.enabled && secondaryTab != null && !isInPipMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.surfaceSolid)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Split View · Pane ${split.focusedPane + 1} active",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.accentPrimary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(
+                            Icons.Rounded.SwapHoriz,
+                            contentDescription = "Swap panes",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(20.dp).clickable { vm.swapSplitScreenPanes() }
+                        )
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Close split",
+                            tint = palette.danger,
+                            modifier = Modifier.size(20.dp).clickable { vm.disableSplitScreen() }
+                        )
+                    }
+                }
             }
 
             if (findState.active) {
@@ -286,87 +386,159 @@ fun BrowserScreen(
                 )
             }
 
+            // Content Area: Single Pane OR Simultaneous Dual Split-Screen Panes
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (activeTab.isStartPage) {
-                    StartPageScreen(
-                        settings = settings,
-                        isPrivate = activeTab.isPrivate,
-                        shortcuts = snap.shortcuts,
-                        frequentlyVisited = snap.frequentlyVisited,
-                        recentlyVisited = snap.recentlyVisited,
-                        bookmarks = snap.bookmarks,
-                        weather = weather,
-                        totalBlocked = snap.totalAdsBlocked to snap.totalTrackersBlocked,
-                        suggestions = suggestions,
-                        historySuggestions = historySuggestions,
-                        focusSearchTrigger = startSearchFocusTrigger,
-                        onSearchFocused = { isEditingOmnibox = false },
-                        onQueryChanged = vm::updateOmniboxQuery,
-                        onNavigate = { vm.navigateTo(it) },
-                        onSelectSearchEngine = { eng ->
-                            vm.updateSettings { it.copy(selectedSearchEngineId = eng.id) }
-                        },
-                        onRefreshWeather = { city -> vm.updateWeatherCity(city) },
-                        onAddShortcut = { title, url, color -> vm.addShortcut(title, url, color) },
-                        onDeleteShortcut = { sc -> vm.deleteShortcut(sc.id) },
-                        onOpenPanel = { vm.setActivePanel(it) },
-                        onOpenPrivateTab = { vm.createNewTab(isPrivate = true) }
-                    )
-                } else {
-                    AndroidView(
-                        factory = { ctx ->
-                            SwipeRefreshLayout(ctx).apply {
-                                layoutParams = FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                setOnRefreshListener {
-                                    vm.reloadOrStop(activeTab.id)
-                                    isRefreshing = false
-                                }
-                            }
-                        },
-                        update = { swipeLayout ->
-                            val wv = vm.webViewPool.getWebView(activeTab)
-                            swipeLayout.setOnChildScrollUpCallback { _, _ -> wv.canScrollVertically(-1) }
-                            val currentChild = if (swipeLayout.childCount > 1) swipeLayout.getChildAt(1) else null
-                            if (currentChild !== wv) {
-                                val toRemove = mutableListOf<android.view.View>()
-                                for (i in 0 until swipeLayout.childCount) {
-                                    val c = swipeLayout.getChildAt(i)
-                                    if (c is android.webkit.WebView) toRemove.add(c)
-                                }
-                                toRemove.forEach { swipeLayout.removeView(it) }
-                                (wv.parent as? ViewGroup)?.removeView(wv)
-                                swipeLayout.addView(
-                                    wv,
-                                    ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
+                if (split.enabled && secondaryTab != null) {
+                    if (isLandscape) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(split.splitRatio.coerceIn(0.25f, 0.75f))
+                                    .fillMaxHeight()
+                                    .border(
+                                        width = if (split.focusedPane == 0) 2.dp else 0.dp,
+                                        color = if (split.focusedPane == 0) palette.accentPrimary else Color.Transparent
                                     )
+                            ) {
+                                TabViewportPane(
+                                    tab = activeTab,
+                                    snap = snap,
+                                    vm = vm,
+                                    weather = weather,
+                                    suggestions = suggestions,
+                                    historySuggestions = historySuggestions,
+                                    startSearchFocusTrigger = startSearchFocusTrigger,
+                                    onFocusPane = { vm.setFocusedSplitPane(0) },
+                                    onSearchFocused = { isEditingOmnibox = false; vm.setFocusedSplitPane(0) }
                                 )
                             }
-                            swipeLayout.isRefreshing = false
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
 
-                    readerArticle?.let { article ->
-                        if (activeTab.isReaderModeActive) {
-                            ReaderModeOverlay(article = article, onClose = { vm.toggleReaderMode() })
+                            // Draggable Vertical Divider
+                            Box(
+                                modifier = Modifier
+                                    .width(8.dp)
+                                    .fillMaxHeight()
+                                    .background(palette.surfaceSolid)
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            vm.setSplitRatio(split.splitRatio + dragAmount.x / 1000f)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(modifier = Modifier.width(3.dp).height(36.dp).clip(CircleShape).background(palette.accentPrimary))
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight((1f - split.splitRatio).coerceIn(0.25f, 0.75f))
+                                    .fillMaxHeight()
+                                    .border(
+                                        width = if (split.focusedPane == 1) 2.dp else 0.dp,
+                                        color = if (split.focusedPane == 1) palette.accentPrimary else Color.Transparent
+                                    )
+                            ) {
+                                TabViewportPane(
+                                    tab = secondaryTab,
+                                    snap = snap,
+                                    vm = vm,
+                                    weather = weather,
+                                    suggestions = suggestions,
+                                    historySuggestions = historySuggestions,
+                                    startSearchFocusTrigger = startSearchFocusTrigger,
+                                    onFocusPane = { vm.setFocusedSplitPane(1) },
+                                    onSearchFocused = { isEditingOmnibox = false; vm.setFocusedSplitPane(1) }
+                                )
+                            }
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(split.splitRatio.coerceIn(0.25f, 0.75f))
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = if (split.focusedPane == 0) 2.dp else 0.dp,
+                                        color = if (split.focusedPane == 0) palette.accentPrimary else Color.Transparent
+                                    )
+                            ) {
+                                TabViewportPane(
+                                    tab = activeTab,
+                                    snap = snap,
+                                    vm = vm,
+                                    weather = weather,
+                                    suggestions = suggestions,
+                                    historySuggestions = historySuggestions,
+                                    startSearchFocusTrigger = startSearchFocusTrigger,
+                                    onFocusPane = { vm.setFocusedSplitPane(0) },
+                                    onSearchFocused = { isEditingOmnibox = false; vm.setFocusedSplitPane(0) }
+                                )
+                            }
+
+                            // Draggable Horizontal Divider
+                            Box(
+                                modifier = Modifier
+                                    .height(10.dp)
+                                    .fillMaxWidth()
+                                    .background(palette.surfaceSolid)
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            vm.setSplitRatio(split.splitRatio + dragAmount.y / 1400f)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(modifier = Modifier.width(40.dp).height(3.dp).clip(CircleShape).background(palette.accentPrimary))
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight((1f - split.splitRatio).coerceIn(0.25f, 0.75f))
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = if (split.focusedPane == 1) 2.dp else 0.dp,
+                                        color = if (split.focusedPane == 1) palette.accentPrimary else Color.Transparent
+                                    )
+                            ) {
+                                TabViewportPane(
+                                    tab = secondaryTab,
+                                    snap = snap,
+                                    vm = vm,
+                                    weather = weather,
+                                    suggestions = suggestions,
+                                    historySuggestions = historySuggestions,
+                                    startSearchFocusTrigger = startSearchFocusTrigger,
+                                    onFocusPane = { vm.setFocusedSplitPane(1) },
+                                    onSearchFocused = { isEditingOmnibox = false; vm.setFocusedSplitPane(1) }
+                                )
+                            }
                         }
                     }
+                } else {
+                    TabViewportPane(
+                        tab = activeTab,
+                        snap = snap,
+                        vm = vm,
+                        weather = weather,
+                        suggestions = suggestions,
+                        historySuggestions = historySuggestions,
+                        startSearchFocusTrigger = startSearchFocusTrigger,
+                        onFocusPane = {},
+                        onSearchFocused = { isEditingOmnibox = false }
+                    )
+                }
 
-                    activeTab.safeBrowsingThreatUrl?.let { badUrl ->
-                        SafeBrowsingInterstitial(
-                            threatUrl = badUrl,
-                            onBackToSafety = { vm.goBack() },
-                            onProceedAnyway = { vm.proceedPastSafeBrowsingWarning() }
-                        )
+                // Reader Mode Overlay
+                readerArticle?.let { article ->
+                    if (focusedTab.isReaderModeActive) {
+                        ReaderModeOverlay(article = article, onClose = { vm.toggleReaderMode() })
                     }
                 }
 
-                if (!activeTab.isStartPage && isEditingOmnibox &&
+                // Toolbar autocomplete dropdown when editing top/bottom omnibox
+                if (!focusedTab.isStartPage && isEditingOmnibox &&
                     omniboxValue.text.isNotBlank() &&
                     (suggestions.isNotEmpty() || historySuggestions.isNotEmpty())
                 ) {
@@ -416,7 +588,7 @@ fun BrowserScreen(
                     }
                 }
 
-                activeTab.lastBlockedPopupUrl?.let {
+                focusedTab.lastBlockedPopupUrl?.let {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -428,7 +600,7 @@ fun BrowserScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Pop-up blocked (${activeTab.blockedPopupsCount})",
+                            text = "Pop-up blocked (${focusedTab.blockedPopupsCount})",
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary
                         )
@@ -445,7 +617,7 @@ fun BrowserScreen(
                             contentDescription = "Dismiss",
                             tint = palette.textMuted,
                             modifier = Modifier.size(18.dp).clickable {
-                                vm.onPageStateChanged(activeTab.id)
+                                vm.dismissPopupBanner(focusedTab.id)
                             }
                         )
                     }
@@ -494,24 +666,25 @@ fun BrowserScreen(
                 }
             }
 
-            if (!isFullscreen && settings.addressBarPosition == AddressBarPosition.BOTTOM) {
+            // Bottom Liquid Glass Capsule Toolbar
+            if (!hideChrome && settings.addressBarPosition == AddressBarPosition.BOTTOM) {
                 BrowserToolbar(
-                    activeTab = activeTab,
-                    tabsCount = tabs.size,
-                    isEditing = isEditingOmnibox && !activeTab.isStartPage,
+                    activeTab = focusedTab,
+                    tabsCount = snap.workspaceTabs.size,
+                    isEditing = isEditingOmnibox && !focusedTab.isStartPage,
                     omniboxValue = omniboxValue,
-                    compact = settings.compactToolbar,
+                    settings = settings,
                     focusRequester = addressFocusRequester,
                     onOmniboxValueChange = {
                         omniboxValue = it
                         vm.updateOmniboxQuery(it.text)
                     },
                     onStartEdit = {
-                        if (activeTab.isStartPage) {
+                        if (focusedTab.isStartPage) {
                             isEditingOmnibox = false
                             startSearchFocusTrigger++
                         } else {
-                            val url = activeTab.url
+                            val url = focusedTab.url
                             omniboxValue = TextFieldValue(url, TextRange(0, url.length))
                             isEditingOmnibox = true
                         }
@@ -521,6 +694,7 @@ fun BrowserScreen(
                         isEditingOmnibox = false
                         vm.clearSuggestions()
                     },
+                    onSidebar = { vm.toggleSidebar() },
                     onBack = { vm.goBack() },
                     onForward = { vm.goForward() },
                     onReloadOrStop = { vm.reloadOrStop() },
@@ -533,7 +707,7 @@ fun BrowserScreen(
             }
         }
 
-        if (isFullscreen) {
+        if (isFullscreen && !isInPipMode) {
             AdaptivePrimaryButton(
                 label = "Exit",
                 icon = Icons.Rounded.FullscreenExit,
@@ -543,9 +717,56 @@ fun BrowserScreen(
         }
 
         customVideoView?.let { (videoView, _) ->
-            AndroidView(
-                factory = { videoView },
-                modifier = Modifier.fillMaxSize().background(Color.Black)
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                AndroidView(factory = { videoView }, modifier = Modifier.fillMaxSize())
+                if (!isInPipMode) {
+                    AdaptivePrimaryButton(
+                        label = "PiP",
+                        icon = Icons.Rounded.PictureInPictureAlt,
+                        onClick = { vm.triggerPip() },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)
+                    )
+                }
+            }
+        }
+
+        // Slide-Out Vertical Tab Sidebar
+        AnimatedVisibility(
+            visible = sidebarOpen,
+            enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut()
+        ) {
+            VerticalTabSidebar(
+                workspaces = snap.workspaces,
+                activeWorkspaceId = snap.activeWorkspaceId,
+                tabGroups = snap.tabGroups,
+                tabs = tabs,
+                activeTabId = focusedTab.id,
+                onSwitchWorkspace = vm::switchWorkspace,
+                onCreateWorkspace = vm::createWorkspace,
+                onSelectTab = { id ->
+                    vm.switchToTab(id)
+                    vm.setSidebarOpen(false)
+                },
+                onCloseTab = vm::closeTab,
+                onNewTab = { gid ->
+                    vm.createNewTab(groupId = gid)
+                    vm.setSidebarOpen(false)
+                },
+                onReorderTab = vm::reorderTab,
+                onTogglePinTab = vm::togglePinTab,
+                onSleepTab = vm::sleepTab,
+                onOpenInSplit = { id -> vm.enableSplitScreen(secondaryTabId = id) },
+                onAssignTabToGroup = vm::assignTabToGroup,
+                onCreateGroup = vm::createTabGroup,
+                onToggleGroupCollapsed = vm::toggleTabGroupCollapsed,
+                onSetGroupColor = vm::setTabGroupColor,
+                onDeleteGroup = vm::deleteTabGroup,
+                onOpenTabGrid = {
+                    vm.setSidebarOpen(false)
+                    vm.setActivePanel(ActivePanel.TAB_SWITCHER)
+                },
+                onDismiss = { vm.setSidebarOpen(false) }
             )
         }
 
@@ -556,8 +777,8 @@ fun BrowserScreen(
         ) {
             when (activePanel) {
                 ActivePanel.TAB_SWITCHER -> TabSwitcherOverlay(
-                    tabs = tabs,
-                    activeTabId = snap.activeTabId,
+                    tabs = snap.workspaceTabs,
+                    activeTabId = focusedTab.id,
                     thumbnails = thumbnails,
                     closedTabs = snap.closedTabs,
                     layoutStyle = settings.tabLayoutStyle,
@@ -574,10 +795,7 @@ fun BrowserScreen(
 
                 ActivePanel.BOOKMARKS -> BookmarksScreen(
                     bookmarks = snap.bookmarks,
-                    onOpenUrl = { url ->
-                        vm.setActivePanel(ActivePanel.NONE)
-                        vm.navigateTo(url)
-                    },
+                    onOpenUrl = { url -> vm.setActivePanel(ActivePanel.NONE); vm.navigateTo(url) },
                     onAddBookmark = vm::addBookmark,
                     onDeleteBookmark = { bm -> vm.deleteBookmark(bm.id) },
                     onExportHtml = vm::exportBookmarksHtml,
@@ -588,10 +806,7 @@ fun BrowserScreen(
 
                 ActivePanel.HISTORY -> HistoryScreen(
                     history = snap.history,
-                    onOpenUrl = { url ->
-                        vm.setActivePanel(ActivePanel.NONE)
-                        vm.navigateTo(url)
-                    },
+                    onOpenUrl = { url -> vm.setActivePanel(ActivePanel.NONE); vm.navigateTo(url) },
                     onDeleteItem = { item -> vm.deleteHistoryItem(item.id) },
                     onClearHistory = vm::clearHistorySince,
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
@@ -599,10 +814,11 @@ fun BrowserScreen(
 
                 ActivePanel.DOWNLOADS -> DownloadsScreen(
                     downloads = snap.downloads,
+                    onStartManualDownload = vm::startManualDownload,
+                    onPauseDownload = vm.downloadManager::pauseDownload,
+                    onResumeDownload = vm.downloadManager::resumeDownload,
                     onOpenFile = { dl ->
-                        if (!vm.downloadManager.openDownloadedFile(dl)) {
-                            vm.showToast("Unable to open file")
-                        }
+                        if (!vm.downloadManager.openDownloadedFile(dl)) vm.showToast("Unable to open file")
                     },
                     onCancelDownload = vm.downloadManager::cancelDownload,
                     onDeleteDownload = vm::deleteDownload,
@@ -631,22 +847,71 @@ fun BrowserScreen(
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
                 )
 
+                ActivePanel.THEME_STUDIO -> ThemeStudioScreen(
+                    settings = settings,
+                    presets = snap.customThemes,
+                    onUpdateSettings = vm::updateSettings,
+                    onApplyPreset = vm::applyThemePreset,
+                    onSavePreset = vm::saveCustomThemePreset,
+                    onDeletePreset = vm::deleteCustomThemePreset,
+                    onClose = { vm.setActivePanel(ActivePanel.NONE) }
+                )
+
+                ActivePanel.EXTENSIONS -> ExtensionsScreen(
+                    extensions = snap.extensions,
+                    onInstall = vm::installExtension,
+                    onToggle = vm::toggleExtension,
+                    onUninstall = vm::uninstallExtension,
+                    onAddCustom = vm::addCustomExtension,
+                    onClose = { vm.setActivePanel(ActivePanel.NONE) }
+                )
+
+                ActivePanel.READING_LIST -> ReadingListScreen(
+                    items = snap.readingList,
+                    onAddActivePage = vm::addActiveToReadingList,
+                    onOpenUrl = { url -> vm.setActivePanel(ActivePanel.NONE); vm.navigateTo(url) },
+                    onToggleRead = vm::toggleReadingListRead,
+                    onDelete = vm::deleteReadingListItem,
+                    onClose = { vm.setActivePanel(ActivePanel.NONE) }
+                )
+
+                ActivePanel.QUICK_NOTES -> QuickNotesScreen(
+                    notes = snap.quickNotes,
+                    activePageUrl = focusedTab.url,
+                    onUpsertNote = vm::upsertQuickNote,
+                    onDeleteNote = vm::deleteQuickNote,
+                    onOpenUrl = { url -> vm.setActivePanel(ActivePanel.NONE); vm.navigateTo(url) },
+                    onClose = { vm.setActivePanel(ActivePanel.NONE) }
+                )
+
+                ActivePanel.QR_GENERATOR -> QrGeneratorScreen(
+                    initialUrl = focusedTab.url,
+                    onGenerateQr = vm::generateQr,
+                    onToast = vm::showToast,
+                    onClose = { vm.setActivePanel(ActivePanel.NONE) }
+                )
+
                 ActivePanel.SETTINGS -> SettingsScreen(
                     settings = settings,
                     sitePermissions = snap.sitePermissions,
+                    hasLastSession = snap.lastSessionUrls.isNotEmpty(),
                     onUpdateSettings = vm::updateSettings,
                     onAddCustomSearchEngine = vm::addCustomSearchEngine,
                     onDeleteCustomSearchEngine = vm::deleteCustomSearchEngine,
                     onOpenPanel = vm::setActivePanel,
                     onDeleteSitePermission = { perm -> vm.deleteSitePermission(perm.origin) },
                     onClearData = vm::clearAllBrowsingData,
+                    onRestoreSession = vm::restoreLastSession,
+                    onExportBackupJson = vm::exportFullBackupJson,
+                    onImportBackupJson = vm::importFullBackupJson,
+                    onToast = vm::showToast,
                     onResetSettings = vm::resetSettings,
                     onClose = { vm.setActivePanel(ActivePanel.NONE) }
                 )
 
                 ActivePanel.DEV_TOOLS -> DevToolsSheet(
-                    activeUrl = activeTab.url,
-                    webView = vm.webViewPool.findWebView(activeTab.id),
+                    activeUrl = focusedTab.url,
+                    webView = vm.webViewPool.findWebView(focusedTab.id),
                     consoleLogs = snap.consoleLogs,
                     networkLogs = snap.networkLogs,
                     onEvaluateJs = vm::evaluateDevToolsJs,
@@ -656,22 +921,14 @@ fun BrowserScreen(
                 )
 
                 ActivePanel.SITE_SHIELD -> {
-                    val host = VeyraNative.extractHost(activeTab.url).ifBlank { "current-site" }
-                    val existing = snap.sitePermissions.firstOrNull { it.origin == host }
-                        ?: SitePermission(origin = host)
+                    val host = VeyraNative.extractHost(focusedTab.url).ifBlank { "current-site" }
+                    val existing = snap.sitePermissions.firstOrNull { it.origin == host } ?: SitePermission(origin = host)
                     SiteShieldSheet(
-                        url = activeTab.url,
-                        blockedCountOnTab = activeTab.blockedAdsCount,
+                        url = focusedTab.url,
+                        blockedCountOnTab = focusedTab.blockedAdsCount,
                         permission = existing,
-                        onUpdatePermission = { perm ->
-                            vm.upsertSitePermission(perm)
-                            vm.reloadOrStop()
-                        },
-                        onResetSite = {
-                            vm.deleteSitePermission(existing.origin)
-                            vm.reloadOrStop()
-                            vm.setActivePanel(ActivePanel.NONE)
-                        },
+                        onUpdatePermission = { perm -> vm.upsertSitePermission(perm); vm.reloadOrStop() },
+                        onResetSite = { vm.deleteSitePermission(existing.origin); vm.reloadOrStop(); vm.setActivePanel(ActivePanel.NONE) },
                         onClose = { vm.setActivePanel(ActivePanel.NONE) }
                     )
                 }
@@ -681,11 +938,7 @@ fun BrowserScreen(
         }
 
         toastMessage?.let { msg ->
-            Snackbar(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 16.dp, start = 16.dp, end = 16.dp)
-            ) {
+            Snackbar(modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp, start = 16.dp, end = 16.dp)) {
                 Text(msg)
             }
         }
@@ -698,12 +951,21 @@ fun BrowserScreen(
             contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
         ) {
             BrowserActionMenu(
-                activeTab = activeTab,
+                activeTab = focusedTab,
+                splitEnabled = split.enabled,
                 isBookmarked = isBookmarked,
                 onNewTab = { showMenuSheet = false; vm.createNewTab(isPrivate = false) },
                 onNewPrivateTab = { showMenuSheet = false; vm.createNewTab(isPrivate = true) },
-                onDuplicateTab = { showMenuSheet = false; vm.duplicateTab(activeTab.id) },
+                onDuplicateTab = { showMenuSheet = false; vm.duplicateTab(focusedTab.id) },
                 onToggleBookmark = { showMenuSheet = false; vm.toggleBookmarkActive() },
+                onSaveReadingList = { showMenuSheet = false; vm.addActiveToReadingList() },
+                onToggleSplitScreen = {
+                    showMenuSheet = false
+                    if (split.enabled) vm.disableSplitScreen() else vm.enableSplitScreen()
+                },
+                onToggleAppMode = { showMenuSheet = false; vm.toggleAppMode() },
+                onInstallWebApp = { showMenuSheet = false; vm.installWebsiteAsAppShortcut() },
+                onEnterPip = { showMenuSheet = false; vm.triggerPip() },
                 onFindInPage = { showMenuSheet = false; vm.setFindActive(true) },
                 onReaderMode = { showMenuSheet = false; vm.toggleReaderMode() },
                 onTranslate = { showMenuSheet = false; showTranslateDialog = true },
@@ -713,11 +975,11 @@ fun BrowserScreen(
                 onToggleDesktop = { showMenuSheet = false; vm.toggleDesktopMode() },
                 onShare = {
                     showMenuSheet = false
-                    if (activeTab.url.isNotBlank()) {
+                    if (focusedTab.url.isNotBlank()) {
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, activeTab.title)
-                            putExtra(Intent.EXTRA_TEXT, activeTab.url)
+                            putExtra(Intent.EXTRA_SUBJECT, focusedTab.title)
+                            putExtra(Intent.EXTRA_TEXT, focusedTab.url)
                         }
                         context.startActivity(Intent.createChooser(intent, "Share via"))
                     }
@@ -734,12 +996,9 @@ fun BrowserScreen(
             title = { Text("Translate Page") },
             text = {
                 LazyColumn(modifier = Modifier.height(300.dp)) {
-                    if (activeTab.isTranslated) {
+                    if (focusedTab.isTranslated) {
                         item {
-                            TextButton(onClick = {
-                                showTranslateDialog = false
-                                vm.restoreOriginalLanguage()
-                            }) {
+                            TextButton(onClick = { showTranslateDialog = false; vm.restoreOriginalLanguage() }) {
                                 Text("Restore Original Language", color = palette.accentPrimary)
                             }
                         }
@@ -749,10 +1008,7 @@ fun BrowserScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    showTranslateDialog = false
-                                    vm.translateCurrentPage(lang.code)
-                                }
+                                .clickable { showTranslateDialog = false; vm.translateCurrentPage(lang.code) }
                                 .padding(vertical = 10.dp, horizontal = 8.dp)
                         ) {
                             Text("${lang.name} (${lang.code})", color = palette.textPrimary)
@@ -761,9 +1017,7 @@ fun BrowserScreen(
                 }
             },
             confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showTranslateDialog = false }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { showTranslateDialog = false }) { Text("Cancel") } }
         )
     }
 
@@ -773,13 +1027,9 @@ fun BrowserScreen(
             title = { Text("Potentially Unsafe File") },
             text = { Text("\"${dl.fileName}\" is an executable or package file. Only download files from sources you trust.") },
             confirmButton = {
-                TextButton(onClick = { vm.confirmPendingDownload(true) }) {
-                    Text("Download Anyway", color = palette.warning)
-                }
+                TextButton(onClick = { vm.confirmPendingDownload(true) }) { Text("Download Anyway", color = palette.warning) }
             },
-            dismissButton = {
-                TextButton(onClick = { vm.confirmPendingDownload(false) }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { vm.confirmPendingDownload(false) }) { Text("Cancel") } }
         )
     }
 
@@ -788,12 +1038,8 @@ fun BrowserScreen(
             onDismissRequest = { vm.confirmSaveCredential(false) },
             title = { Text("Save Password?") },
             text = { Text("Save login for ${cred.username} on ${cred.origin} in VEYRA's Rust AES-256-GCM vault?") },
-            confirmButton = {
-                TextButton(onClick = { vm.confirmSaveCredential(true) }) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.confirmSaveCredential(false) }) { Text("Not Now") }
-            }
+            confirmButton = { TextButton(onClick = { vm.confirmSaveCredential(true) }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { vm.confirmSaveCredential(false) }) { Text("Not Now") } }
         )
     }
 
@@ -802,17 +1048,107 @@ fun BrowserScreen(
             onDismissRequest = { vm.resolvePermissionPrompt(allow = false, remember = false) },
             title = { Text("Site Permission Request") },
             text = { Text("${VeyraNative.extractHost(perm.origin)} wants access to your ${perm.permissionType}.") },
-            confirmButton = {
-                TextButton(onClick = { vm.resolvePermissionPrompt(allow = true, remember = true) }) {
-                    Text("Allow")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.resolvePermissionPrompt(allow = false, remember = true) }) {
-                    Text("Block")
-                }
-            }
+            confirmButton = { TextButton(onClick = { vm.resolvePermissionPrompt(allow = true, remember = true) }) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { vm.resolvePermissionPrompt(allow = false, remember = true) }) { Text("Block") } }
         )
+    }
+}
+
+@Composable
+private fun TabViewportPane(
+    tab: BrowserTab,
+    snap: com.veyra.browser.rust.BrowserSnapshot,
+    vm: BrowserViewModel,
+    weather: com.veyra.browser.rust.WeatherData?,
+    suggestions: List<String>,
+    historySuggestions: List<com.veyra.browser.rust.HistoryItem>,
+    startSearchFocusTrigger: Int,
+    onFocusPane: () -> Unit,
+    onSearchFocused: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(enabled = snap.splitScreen.enabled) { onFocusPane() }
+    ) {
+        if (tab.isStartPage) {
+            StartPageScreen(
+                settings = snap.settings,
+                isPrivate = tab.isPrivate,
+                shortcuts = snap.shortcuts,
+                frequentlyVisited = snap.frequentlyVisited,
+                recentlyVisited = snap.recentlyVisited,
+                bookmarks = snap.bookmarks,
+                readingListCount = snap.readingList.count { !it.isRead },
+                notesCount = snap.quickNotes.size,
+                hasLastSession = snap.lastSessionUrls.isNotEmpty(),
+                weather = weather,
+                totalBlocked = snap.totalAdsBlocked to snap.totalTrackersBlocked,
+                suggestions = suggestions,
+                historySuggestions = historySuggestions,
+                focusSearchTrigger = startSearchFocusTrigger,
+                onSearchFocused = onSearchFocused,
+                onQueryChanged = vm::updateOmniboxQuery,
+                onNavigate = { vm.navigateTo(it, tab.id) },
+                onSelectSearchEngine = { eng -> vm.updateSettings { it.copy(selectedSearchEngineId = eng.id) } },
+                onRefreshWeather = { city -> vm.updateWeatherCity(city) },
+                onAddShortcut = { title, url, color -> vm.addShortcut(title, url, color) },
+                onDeleteShortcut = { sc -> vm.deleteShortcut(sc.id) },
+                onOpenPanel = { vm.setActivePanel(it) },
+                onOpenPrivateTab = { vm.createNewTab(isPrivate = true) },
+                onRestoreLastSession = { vm.restoreLastSession() }
+            )
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    SwipeRefreshLayout(ctx).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setOnRefreshListener {
+                            vm.reloadOrStop(tab.id)
+                            isRefreshing = false
+                        }
+                    }
+                },
+                update = { swipeLayout ->
+                    val wv = vm.webViewPool.getWebView(tab)
+                    wv.setOnTouchListener { _, _ ->
+                        if (snap.splitScreen.enabled) onFocusPane()
+                        false
+                    }
+                    swipeLayout.setOnChildScrollUpCallback { _, _ -> wv.canScrollVertically(-1) }
+                    val currentChild = if (swipeLayout.childCount > 1) swipeLayout.getChildAt(1) else null
+                    if (currentChild !== wv) {
+                        val toRemove = mutableListOf<android.view.View>()
+                        for (i in 0 until swipeLayout.childCount) {
+                            val c = swipeLayout.getChildAt(i)
+                            if (c is android.webkit.WebView) toRemove.add(c)
+                        }
+                        toRemove.forEach { swipeLayout.removeView(it) }
+                        (wv.parent as? ViewGroup)?.removeView(wv)
+                        swipeLayout.addView(
+                            wv,
+                            ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                    swipeLayout.isRefreshing = false
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            tab.safeBrowsingThreatUrl?.let { badUrl ->
+                SafeBrowsingInterstitial(
+                    threatUrl = badUrl,
+                    onBackToSafety = { vm.goBack(tab.id) },
+                    onProceedAnyway = { vm.proceedPastSafeBrowsingWarning(tab.id) }
+                )
+            }
+        }
     }
 }
 
@@ -822,12 +1158,13 @@ private fun BrowserToolbar(
     tabsCount: Int,
     isEditing: Boolean,
     omniboxValue: TextFieldValue,
-    compact: Boolean,
+    settings: com.veyra.browser.rust.BrowserSettings,
     focusRequester: FocusRequester,
     onOmniboxValueChange: (TextFieldValue) -> Unit,
     onStartEdit: () -> Unit,
     onSubmitUrl: () -> Unit,
     onCancelEdit: () -> Unit,
+    onSidebar: () -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReloadOrStop: () -> Unit,
@@ -838,6 +1175,7 @@ private fun BrowserToolbar(
     onMenu: () -> Unit
 ) {
     val palette = LocalVeyraPalette.current
+    val compact = settings.compactToolbar
     val isSecure = activeTab.url.startsWith("https://", ignoreCase = true)
 
     Column(
@@ -848,7 +1186,7 @@ private fun BrowserToolbar(
         LiquidGlassBox(
             modifier = Modifier.fillMaxWidth(),
             role = LiquidGlassRole.DOCK,
-            cornerRadius = 24.dp,
+            cornerRadius = settings.customCornerRadiusDp.dp,
             elevated = true,
             accentGlow = activeTab.isPrivate
         ) {
@@ -860,30 +1198,17 @@ private fun BrowserToolbar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (!isEditing) {
-                        IconButton(
-                            onClick = onBack,
-                            enabled = !activeTab.isStartPage,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                                tint = if (!activeTab.isStartPage) palette.textPrimary else palette.textMuted,
-                                modifier = Modifier.size(19.dp)
-                            )
+                        if (settings.showSidebarButton) {
+                            IconButton(onClick = onSidebar, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.ViewSidebar, contentDescription = "Vertical Tabs", tint = palette.accentPrimary, modifier = Modifier.size(19.dp))
+                            }
                         }
-                        if (!compact) {
-                            IconButton(
-                                onClick = onForward,
-                                enabled = activeTab.canGoForward,
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.ArrowForward,
-                                    contentDescription = "Forward",
-                                    tint = if (activeTab.canGoForward) palette.textPrimary else palette.textMuted,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                        IconButton(onClick = onBack, enabled = !activeTab.isStartPage, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = if (!activeTab.isStartPage) palette.textPrimary else palette.textMuted, modifier = Modifier.size(19.dp))
+                        }
+                        if (!compact && settings.showForwardButton) {
+                            IconButton(onClick = onForward, enabled = activeTab.canGoForward, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.ArrowForward, contentDescription = "Forward", tint = if (activeTab.canGoForward) palette.textPrimary else palette.textMuted, modifier = Modifier.size(19.dp))
                             }
                         }
                     }
@@ -920,41 +1245,21 @@ private fun BrowserToolbar(
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
                                     cursorBrush = SolidColor(palette.accentPrimary),
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(
-                                        onSearch = { onSubmitUrl() },
-                                        onGo = { onSubmitUrl() },
-                                        onDone = { onSubmitUrl() },
-                                        onSend = { onSubmitUrl() }
-                                    ),
+                                    keyboardActions = KeyboardActions(onSearch = { onSubmitUrl() }, onGo = { onSubmitUrl() }, onDone = { onSubmitUrl() }, onSend = { onSubmitUrl() }),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .focusRequester(focusRequester)
                                         .onPreviewKeyEvent { event ->
-                                            if ((event.key == Key.Enter || event.key == Key.NumPadEnter) &&
-                                                event.type == KeyEventType.KeyUp
-                                            ) {
-                                                onSubmitUrl()
-                                                true
+                                            if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && event.type == KeyEventType.KeyUp) {
+                                                onSubmitUrl(); true
                                             } else false
                                         }
                                 )
                             }
                             if (omniboxValue.text.isNotEmpty()) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "Clear",
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.padding(horizontal = 4.dp).size(17.dp)
-                                        .clickable { onOmniboxValueChange(TextFieldValue("")) }
-                                )
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = palette.textMuted, modifier = Modifier.padding(horizontal = 4.dp).size(17.dp).clickable { onOmniboxValueChange(TextFieldValue("")) })
                             } else {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "Cancel",
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.padding(horizontal = 4.dp).size(17.dp)
-                                        .clickable { onCancelEdit() }
-                                )
+                                Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = palette.textMuted, modifier = Modifier.padding(horizontal = 4.dp).size(17.dp).clickable { onCancelEdit() })
                             }
                             Spacer(modifier = Modifier.width(6.dp))
                             Box(
@@ -964,11 +1269,7 @@ private fun BrowserToolbar(
                                     .clickable { onSubmitUrl() }
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
-                                Text(
-                                    text = "Go",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = palette.onAccent
-                                )
+                                Text("Go", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = palette.onAccent)
                             }
                         } else {
                             if (activeTab.isStartPage) {
@@ -976,24 +1277,16 @@ private fun BrowserToolbar(
                                 Spacer(modifier = Modifier.width(6.dp))
                             }
                             Text(
-                                text = if (activeTab.isStartPage) "Search the web…"
-                                else VeyraNative.formatDisplayHost(activeTab.url),
+                                text = if (activeTab.isStartPage) "Search the web…" else VeyraNative.formatDisplayHost(activeTab.url),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (activeTab.isStartPage) palette.textSecondary else palette.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-
                             if (activeTab.isReaderModeAvailable) {
-                                Icon(
-                                    Icons.Rounded.AutoStories,
-                                    contentDescription = "Reader Mode",
-                                    tint = if (activeTab.isReaderModeActive) palette.accentPrimary else palette.textSecondary,
-                                    modifier = Modifier.padding(start = 6.dp).size(17.dp).clickable { onReader() }
-                                )
+                                Icon(Icons.Rounded.AutoStories, contentDescription = "Reader Mode", tint = if (activeTab.isReaderModeActive) palette.accentPrimary else palette.textSecondary, modifier = Modifier.padding(start = 6.dp).size(17.dp).clickable { onReader() })
                             }
-
                             if (!activeTab.isStartPage) {
                                 Icon(
                                     imageVector = if (activeTab.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
@@ -1006,11 +1299,13 @@ private fun BrowserToolbar(
                     }
 
                     if (!isEditing) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        IconButton(onClick = onHome, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Rounded.Home, contentDescription = "Home", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
+                        if (settings.showHomeButton) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            IconButton(onClick = onHome, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.Home, contentDescription = "Home", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
+                            }
                         }
-
+                        Spacer(modifier = Modifier.width(2.dp))
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -1019,13 +1314,8 @@ private fun BrowserToolbar(
                                 .padding(horizontal = 9.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "$tabsCount",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = palette.onAccent
-                            )
+                            Text(text = "$tabsCount", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = palette.onAccent)
                         }
-
                         IconButton(onClick = onMenu, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = "Menu", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                         }
@@ -1041,11 +1331,17 @@ private fun BrowserToolbar(
 @Composable
 private fun BrowserActionMenu(
     activeTab: BrowserTab,
+    splitEnabled: Boolean,
     isBookmarked: Boolean,
     onNewTab: () -> Unit,
     onNewPrivateTab: () -> Unit,
     onDuplicateTab: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onSaveReadingList: () -> Unit,
+    onToggleSplitScreen: () -> Unit,
+    onToggleAppMode: () -> Unit,
+    onInstallWebApp: () -> Unit,
+    onEnterPip: () -> Unit,
     onFindInPage: () -> Unit,
     onReaderMode: () -> Unit,
     onTranslate: () -> Unit,
@@ -1069,25 +1365,29 @@ private fun BrowserActionMenu(
     val actions = listOf(
         MenuAction(Icons.Rounded.Add, "New Tab", onClick = onNewTab),
         MenuAction(Icons.Rounded.VisibilityOff, "Private Tab", activeTab.isPrivate, onNewPrivateTab),
-        MenuAction(Icons.Rounded.ContentCopy, "Duplicate", onClick = onDuplicateTab),
-        MenuAction(
-            if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-            if (isBookmarked) "Bookmarked" else "Bookmark",
-            isBookmarked,
-            onToggleBookmark
-        ),
-        MenuAction(Icons.Rounded.Search, "Find in Page", onClick = onFindInPage),
-        MenuAction(Icons.Rounded.AutoStories, "Reader Mode", activeTab.isReaderModeActive, onReaderMode),
-        MenuAction(Icons.Rounded.Translate, "Translate", activeTab.isTranslated, onTranslate),
+        MenuAction(Icons.Rounded.Splitscreen, if (splitEnabled) "Exit Split" else "Split View", splitEnabled, onToggleSplitScreen),
         MenuAction(Icons.Rounded.DesktopWindows, "Desktop Site", activeTab.isDesktopMode, onToggleDesktop),
-        MenuAction(Icons.Rounded.Fullscreen, "Fullscreen", onClick = onFullscreen),
-        MenuAction(Icons.Rounded.Share, "Share", onClick = onShare),
+        MenuAction(if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (isBookmarked) "Bookmarked" else "Bookmark", isBookmarked, onToggleBookmark),
+        MenuAction(Icons.Rounded.Bookmarks, "Save Read", onClick = onSaveReadingList),
+        MenuAction(Icons.Rounded.AutoStories, "Reader", activeTab.isReaderModeActive, onReaderMode),
+        MenuAction(Icons.Rounded.Translate, "Translate", activeTab.isTranslated, onTranslate),
+        MenuAction(Icons.Rounded.Apps, "App Mode", activeTab.isAppMode, onToggleAppMode),
+        MenuAction(Icons.Rounded.AddToHomeScreen, "Install App", onClick = onInstallWebApp),
+        MenuAction(Icons.Rounded.PictureInPictureAlt, "PiP Window", onClick = onEnterPip),
+        MenuAction(Icons.Rounded.QrCode2, "QR Code", onClick = { onOpenPanel(ActivePanel.QR_GENERATOR) }),
+        MenuAction(Icons.Rounded.Extension, "Extensions", onClick = { onOpenPanel(ActivePanel.EXTENSIONS) }),
+        MenuAction(Icons.Rounded.Palette, "Theme Studio", onClick = { onOpenPanel(ActivePanel.THEME_STUDIO) }),
+        MenuAction(Icons.Rounded.Wallpaper, "Backgrounds", onClick = { onOpenPanel(ActivePanel.BACKGROUND_CUSTOMIZER) }),
+        MenuAction(Icons.Rounded.EditNote, "Quick Notes", onClick = { onOpenPanel(ActivePanel.QUICK_NOTES) }),
         MenuAction(Icons.Rounded.Bookmark, "Bookmarks", onClick = { onOpenPanel(ActivePanel.BOOKMARKS) }),
         MenuAction(Icons.Rounded.History, "History", onClick = { onOpenPanel(ActivePanel.HISTORY) }),
         MenuAction(Icons.Rounded.Download, "Downloads", onClick = { onOpenPanel(ActivePanel.DOWNLOADS) }),
         MenuAction(Icons.Rounded.Key, "Passwords", onClick = { onOpenPanel(ActivePanel.PASSWORDS) }),
+        MenuAction(Icons.Rounded.Search, "Find in Page", onClick = onFindInPage),
+        MenuAction(Icons.Rounded.ContentCopy, "Duplicate", onClick = onDuplicateTab),
+        MenuAction(Icons.Rounded.Fullscreen, "Fullscreen", onClick = onFullscreen),
+        MenuAction(Icons.Rounded.Share, "Share", onClick = onShare),
         MenuAction(Icons.Rounded.Code, "DevTools", onClick = { onOpenPanel(ActivePanel.DEV_TOOLS) }),
-        MenuAction(Icons.Rounded.Wallpaper, "Backgrounds", onClick = { onOpenPanel(ActivePanel.BACKGROUND_CUSTOMIZER) }),
         MenuAction(Icons.Rounded.Settings, "Settings", onClick = { onOpenPanel(ActivePanel.SETTINGS) })
     )
 
@@ -1109,29 +1409,20 @@ private fun BrowserActionMenu(
         ) {
             Text("Page Zoom", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onZoomOut) {
-                    Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", tint = palette.textPrimary)
-                }
-                Text(
-                    text = "${activeTab.zoomPercent}%",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = palette.accentPrimary,
-                    modifier = Modifier.clickable { onZoomReset() }.padding(horizontal = 6.dp)
-                )
-                IconButton(onClick = onZoomIn) {
-                    Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", tint = palette.textPrimary)
-                }
+                IconButton(onClick = onZoomOut) { Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", tint = palette.textPrimary) }
+                Text("${activeTab.zoomPercent}%", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = palette.accentPrimary, modifier = Modifier.clickable { onZoomReset() }.padding(horizontal = 6.dp))
+                IconButton(onClick = onZoomIn) { Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", tint = palette.textPrimary) }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
             contentPadding = PaddingValues(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.height(330.dp)
+            modifier = Modifier.height(360.dp)
         ) {
             items(actions) { item ->
                 val bg = if (item.highlighted) palette.accentPrimary else Color.Black.copy(alpha = 0.26f)
@@ -1141,22 +1432,16 @@ private fun BrowserActionMenu(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(bg)
-                        .border(
-                            1.dp,
-                            if (item.highlighted) Color.White.copy(alpha = 0.35f) else palette.hairline,
-                            RoundedCornerShape(14.dp)
-                        )
+                        .border(1.dp, if (item.highlighted) Color.White.copy(alpha = 0.35f) else palette.hairline, RoundedCornerShape(14.dp))
                         .clickable { item.onClick() }
-                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                        .padding(vertical = 11.dp, horizontal = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(imageVector = item.icon, contentDescription = item.label, tint = fg, modifier = Modifier.size(21.dp))
-                    Spacer(modifier = Modifier.height(5.dp))
+                    Icon(imageVector = item.icon, contentDescription = item.label, tint = fg, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = item.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (item.highlighted) FontWeight.Bold else FontWeight.Medium
-                        ),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (item.highlighted) FontWeight.Bold else FontWeight.Medium),
                         color = fg,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -1190,9 +1475,7 @@ private fun FindInPageBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(modifier = Modifier.weight(1f)) {
-            if (query.isEmpty()) {
-                Text("Find in page…", color = palette.textMuted, style = MaterialTheme.typography.bodyMedium)
-            }
+            if (query.isEmpty()) Text("Find in page…", color = palette.textMuted, style = MaterialTheme.typography.bodyMedium)
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -1203,15 +1486,9 @@ private fun FindInPageBar(
             )
         }
         Text("$activeMatch/$totalMatches", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
-        IconButton(onClick = onPrev, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Previous", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = onNext, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Next", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.Close, contentDescription = "Close find", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-        }
+        IconButton(onClick = onPrev, modifier = Modifier.size(32.dp)) { Icon(Icons.Rounded.ArrowUpward, contentDescription = "Previous", tint = palette.textPrimary, modifier = Modifier.size(18.dp)) }
+        IconButton(onClick = onNext, modifier = Modifier.size(32.dp)) { Icon(Icons.Rounded.ArrowDownward, contentDescription = "Next", tint = palette.textPrimary, modifier = Modifier.size(18.dp)) }
+        IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(Icons.Rounded.Close, contentDescription = "Close find", tint = palette.textPrimary, modifier = Modifier.size(18.dp)) }
     }
 }
 
@@ -1223,10 +1500,7 @@ private fun SafeBrowsingInterstitial(
 ) {
     val palette = LocalVeyraPalette.current
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF1A0710))
-            .padding(24.dp),
+        modifier = Modifier.fillMaxSize().background(Color(0xFF1A0710)).padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -1241,20 +1515,9 @@ private fun SafeBrowsingInterstitial(
         ) {
             Icon(Icons.Rounded.Warning, contentDescription = null, tint = palette.danger, modifier = Modifier.size(44.dp))
             Text("Deceptive or Dangerous Site Ahead", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary, textAlign = TextAlign.Center)
-            Text(
-                text = "VEYRA Safe Browsing blocked navigation to:\n$threatUrl",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textSecondary,
-                textAlign = TextAlign.Center
-            )
-            AdaptivePrimaryButton(
-                label = "Back to Safety",
-                onClick = onBackToSafety,
-                modifier = Modifier.fillMaxWidth()
-            )
-            TextButton(onClick = onProceedAnyway) {
-                Text("Proceed Anyway (Unsafe)", color = palette.danger)
-            }
+            Text("VEYRA Safe Browsing blocked navigation to:\n$threatUrl", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary, textAlign = TextAlign.Center)
+            AdaptivePrimaryButton(label = "Back to Safety", onClick = onBackToSafety, modifier = Modifier.fillMaxWidth())
+            TextButton(onClick = onProceedAnyway) { Text("Proceed Anyway (Unsafe)", color = palette.danger) }
         }
     }
 }

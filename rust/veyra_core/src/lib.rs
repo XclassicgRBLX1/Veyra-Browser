@@ -324,15 +324,17 @@ mod tests {
         assert!(snap2.split_screen.enabled);
         assert!(snap2.split_screen.secondary_tab_id.is_some());
 
-        // Extensions injection
+        // Extensions injection (`InstallExtension` installs & enables, `ToggleExtension` toggles off/on)
         core.dispatch(BrowserAction::InstallExtension {
-            id: "ext_dark_reader".into(),
-        });
-        core.dispatch(BrowserAction::ToggleExtension {
             id: "ext_dark_reader".into(),
         });
         let script = core.build_extension_script_for_url("https://example.com");
         assert!(script.contains("invert(0.90)"));
+        core.dispatch(BrowserAction::ToggleExtension {
+            id: "ext_dark_reader".into(),
+        });
+        let script_after_disable = core.build_extension_script_for_url("https://example.com");
+        assert!(!script_after_disable.contains("invert(0.90)"));
 
         // Reading List & Quick Notes
         core.dispatch(BrowserAction::AddToReadingList {
